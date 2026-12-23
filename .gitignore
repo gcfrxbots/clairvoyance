@@ -1,0 +1,13 @@
+# Android / Gradle
+android/.gradle/
+android/**/build/
+android/local.properties
+*.iml
+.idea/
+
+# Pebble
+pebble/build/
+pebble/node_modules/
+pebble/.lock-waf_*
+.DS_Store
+Thumbs.db

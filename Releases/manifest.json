@@ -1,0 +1,36 @@
+{
+    "schemaVersion":  1,
+    "repo":  "gcfrxbots/clairvoyance",
+    "branch":  "main",
+    "updatedAtUtc":  "2026-12-23T21:32:30Z",
+    "companionApps":  [
+                          {
+                              "id":  "clairvoyance_android",
+                              "name":  "Clairvoyance",
+                              "packageName":  "com.rxdev.clairvoyance",
+                              "versionCode":  34,
+                              "versionName":  "2.8.11",
+                              "file":  "clairvoyance.apk",
+                              "downloadUrl":  "https://raw.githubusercontent.com/gcfrxbots/clairvoyance/main/Releases/clairvoyance.apk",
+                              "sha256":  "bcc434a20a5cad901d8aaecbb0dbcec7333278681c9a943872d9a826c759c1b5",
+                              "sizeBytes":  14121590,
+                              "notes":  "Clairvoyance Android release"
+                          }
+                      ],
+    "watchapps":  [
+                      {
+                          "id":  "clairvoyance",
+                          "name":  "Clairvoyance",
+                          "watchappUuid":  "a16c4032-9d5f-4b8c-9e70-3f0c5b9d4003",
+                          "version":  "2.10.21",
+                          "platforms":  [
+                                            "emery"
+                                        ],
+                          "file":  "clairvoyance.pbw",
+                          "downloadUrl":  "https://raw.githubusercontent.com/gcfrxbots/clairvoyance/main/Releases/clairvoyance.pbw",
+                          "sha256":  "bc64676e29081a86c609a54e163c331b87b7deb31a4ebd194de25d83d7aad04e",
+                          "sizeBytes":  59242,
+                          "notes":  "Clairvoyance watchapp release"
+                      }
+                  ]
+}
