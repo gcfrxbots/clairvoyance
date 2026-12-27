@@ -2,7 +2,7 @@
     "schemaVersion":  1,
     "repo":  "gcfrxbots/clairvoyance",
     "branch":  "dev",
-    "updatedAtUtc":  "2026-12-27T20:22:55Z",
+    "updatedAtUtc":  "2026-12-27T21:28:11Z",
     "companionApps":  [
                           {
                               "id":  "clairvoyance_android",
@@ -12,9 +12,9 @@
                               "versionName":  "2.9.0",
                               "file":  "clairvoyance.apk",
                               "downloadUrl":  "https://raw.githubusercontent.com/gcfrxbots/clairvoyance/dev/Releases/clairvoyance.apk",
-                              "sha256":  "21f53a16e78878f03eb092161d5561101c9d34fe321669e77daf50c46f5ddad8",
+                              "sha256":  "1bcfbcf9f0200b880b0e2165912298229c543f6ede5014c0763a97b7d28c9a9c",
                               "sizeBytes":  13417022,
-                              "notes":  "Clairvoyance v2.9.0: Expanded compass mode, grocery store location fix, passive email filter, duplicate quest dedupe, seamless background watch sync, modern Keystore encryption"
+                              "notes":  "Clairvoyance v2.9.0: Signed with permanent RxDev release keystore, expanded compass, grocery fix, email filter, dedupe, background watch sync"
                           }
                       ],
     "watchapps":  [
