@@ -412,4 +412,52 @@ class GeminiLocationClientTest {
         assertEquals(listOf("123 Oak St, Richmond VA"), r.suggestedQueries)
         assertTrue(r.suggestedDueEpochMs != null && r.suggestedDueEpochMs > 0L)
     }
+
+    @Test
+    fun isLowValuePassiveEmailQuest_rejectsAutomatedNoticesAndKeepsActionableTasks() {
+        assertTrue(
+            GeminiLocationClient.isLowValuePassiveEmailQuest(
+                title = "Review document",
+                reason = "Email: Your document is ready",
+            ),
+        )
+        assertTrue(
+            GeminiLocationClient.isLowValuePassiveEmailQuest(
+                title = "Review monthly statement",
+                reason = "Bank statement is ready to view",
+            ),
+        )
+        assertTrue(
+            GeminiLocationClient.isLowValuePassiveEmailQuest(
+                title = "View receipt",
+                reason = "Order confirmation email",
+            ),
+        )
+        assertTrue(
+            !GeminiLocationClient.isLowValuePassiveEmailQuest(
+                title = "Review Sarah's contract draft",
+                reason = "Text from Sarah: can you review my draft?",
+            ),
+        )
+        assertTrue(
+            !GeminiLocationClient.isLowValuePassiveEmailQuest(
+                title = "Sign lease document",
+                reason = "Email: please sign by Friday",
+            ),
+        )
+        assertTrue(
+            !GeminiLocationClient.isLowValuePassiveEmailQuest(
+                title = "Pay electric bill",
+                reason = "Email: payment due Dec 30",
+            ),
+        )
+    }
+
+    @Test
+    fun normalizeQuestTitleKey_normalizesCasePunctuationAndWhitespace() {
+        assertEquals(
+            GeminiLocationClient.normalizeQuestTitleKey("  Take   Meds! "),
+            GeminiLocationClient.normalizeQuestTitleKey("take meds"),
+        )
+    }
 }

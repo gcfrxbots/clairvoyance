@@ -16,8 +16,8 @@ android {
         applicationId = "com.rxdev.clairvoyance"
         minSdk = 26
         targetSdk = 36
-        versionCode = 34
-        versionName = "2.8.11"
+        versionCode = 35
+        versionName = "2.9.0"
     }
 
     signingConfigs {
@@ -80,7 +80,6 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.7")
     implementation("androidx.work:work-runtime-ktx:2.10.0")
-    implementation("androidx.security:security-crypto:1.1.0-alpha06")
     implementation("com.google.android.gms:play-services-auth:21.4.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.9.0")
 

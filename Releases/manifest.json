@@ -2,19 +2,19 @@
     "schemaVersion":  1,
     "repo":  "gcfrxbots/clairvoyance",
     "branch":  "dev",
-    "updatedAtUtc":  "2026-12-23T21:32:49Z",
+    "updatedAtUtc":  "2026-12-27T20:22:55Z",
     "companionApps":  [
                           {
                               "id":  "clairvoyance_android",
                               "name":  "Clairvoyance",
                               "packageName":  "com.rxdev.clairvoyance",
-                              "versionCode":  34,
-                              "versionName":  "2.8.11",
+                              "versionCode":  35,
+                              "versionName":  "2.9.0",
                               "file":  "clairvoyance.apk",
                               "downloadUrl":  "https://raw.githubusercontent.com/gcfrxbots/clairvoyance/dev/Releases/clairvoyance.apk",
-                              "sha256":  "bcc434a20a5cad901d8aaecbb0dbcec7333278681c9a943872d9a826c759c1b5",
-                              "sizeBytes":  14121590,
-                              "notes":  "Clairvoyance Android release"
+                              "sha256":  "21f53a16e78878f03eb092161d5561101c9d34fe321669e77daf50c46f5ddad8",
+                              "sizeBytes":  13417022,
+                              "notes":  "Clairvoyance v2.9.0: Expanded compass mode, grocery store location fix, passive email filter, duplicate quest dedupe, seamless background watch sync, modern Keystore encryption"
                           }
                       ],
     "watchapps":  [
@@ -22,15 +22,20 @@
                           "id":  "clairvoyance",
                           "name":  "Clairvoyance",
                           "watchappUuid":  "a16c4032-9d5f-4b8c-9e70-3f0c5b9d4003",
-                          "version":  "2.10.21",
+                          "version":  "2.11.0",
                           "platforms":  [
-                                            "emery"
+                                            "basalt",
+                                            "chalk",
+                                            "diorite",
+                                            "emery",
+                                            "flint",
+                                            "gabbro"
                                         ],
                           "file":  "clairvoyance.pbw",
                           "downloadUrl":  "https://raw.githubusercontent.com/gcfrxbots/clairvoyance/dev/Releases/clairvoyance.pbw",
-                          "sha256":  "bc64676e29081a86c609a54e163c331b87b7deb31a4ebd194de25d83d7aad04e",
-                          "sizeBytes":  59242,
-                          "notes":  "Clairvoyance watchapp release"
+                          "sha256":  "cc93ad14f5a57b553a2413e2673c6ee98496d4702d5ce9c165d0b4f483a3ddbd",
+                          "sizeBytes":  332230,
+                          "notes":  "Clairvoyance v2.11.0: Hold-Select animated full-screen compass (Up/Down range), 6-platform support, cold-start sync retry"
                       }
                   ]
 }

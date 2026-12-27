@@ -9,6 +9,8 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.os.PowerManager
+import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
@@ -103,6 +105,7 @@ internal fun ClairvoyanceSettingsScreen(
 
     // Snappy local state for smooth toggles & sliders
     var backlightOn by remember { mutableStateOf(state.settings.keepBacklightOnWatch) }
+    var bgBridgeOn by remember { mutableStateOf(state.settings.backgroundWatchSyncEnabled) }
     var headingMode by remember { mutableIntStateOf(state.settings.headingMode) }
     var rangeSlider by remember { mutableFloatStateOf(state.rangeMeters.toFloat().coerceIn(150f, 16094f)) }
     var maxPoisSlider by remember { mutableFloatStateOf(state.settings.maxPois.toFloat().coerceIn(8f, 64f)) }
@@ -357,6 +360,81 @@ internal fun ClairvoyanceSettingsScreen(
                                             color = if (syncMsg.startsWith("Synced")) CvSage else CvCrimson,
                                             fontWeight = FontWeight.Bold,
                                         )
+                                    }
+
+                                    HorizontalDivider(color = CvBrassDark.copy(alpha = 0.25f))
+                                    Text("Background Watch Sync", fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, fontSize = 14.sp, color = CvObsidian)
+                                    ToggleRow("Always-Ready Watch Bridge", bgBridgeOn) { enabled ->
+                                        bgBridgeOn = enabled
+                                        repo.updateSettings { s -> s.copy(backgroundWatchSyncEnabled = enabled) }
+                                        if (enabled) {
+                                            ClairvoyanceWatchSessionService.startAlwaysOn(context)
+                                        } else {
+                                            ClairvoyanceWatchSessionService.stop(context)
+                                        }
+                                    }
+                                    val pm = context.getSystemService(PowerManager::class.java)
+                                    val batteryUnrestricted = Build.VERSION.SDK_INT < Build.VERSION_CODES.M ||
+                                        pm?.isIgnoringBatteryOptimizations(context.packageName) == true
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Text(
+                                            text = if (batteryUnrestricted) "Battery: Unrestricted" else "Battery: Restricted (may pause sync)",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = if (batteryUnrestricted) CvSage else CvCrimson,
+                                            fontWeight = FontWeight.SemiBold,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                        if (!batteryUnrestricted) {
+                                            TextButton(
+                                                onClick = {
+                                                    runCatching {
+                                                        context.startActivity(
+                                                            Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
+                                                                data = Uri.parse("package:${context.packageName}")
+                                                            },
+                                                        )
+                                                    }.onFailure {
+                                                        runCatching {
+                                                            context.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+                                                        }
+                                                    }
+                                                },
+                                            ) {
+                                                Text("Allow", fontFamily = FontFamily.Serif, color = CvCrimson, fontWeight = FontWeight.Bold)
+                                            }
+                                        }
+                                    }
+                                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                                        val bgLocGranted = ContextCompat.checkSelfPermission(
+                                            context,
+                                            Manifest.permission.ACCESS_BACKGROUND_LOCATION,
+                                        ) == PackageManager.PERMISSION_GRANTED
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Text(
+                                                text = if (bgLocGranted) "Background Location: Granted" else "Background Location: Needed for POIs",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = if (bgLocGranted) CvSage else CvMutedInk,
+                                                fontWeight = FontWeight.SemiBold,
+                                                modifier = Modifier.weight(1f),
+                                            )
+                                            if (!bgLocGranted) {
+                                                TextButton(
+                                                    onClick = {
+                                                        onRequestPermission(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
+                                                    },
+                                                ) {
+                                                    Text("Grant", fontFamily = FontFamily.Serif, color = CvCrimson, fontWeight = FontWeight.Bold)
+                                                }
+                                            }
+                                        }
                                     }
 
                                     HorizontalDivider(color = CvBrassDark.copy(alpha = 0.25f))

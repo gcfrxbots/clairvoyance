@@ -1,7 +1,7 @@
 {
   "name": "clairvoyance",
   "author": "RxDev",
-  "version": "2.10.21",
+  "version": "2.11.0",
   "keywords": [
     "clairvoyance-app",
     "compass",
@@ -17,14 +17,19 @@
     "sdkVersion": "3",
     "enableMultiJS": false,
     "targetPlatforms": [
-      "emery"
+      "basalt",
+      "chalk",
+      "diorite",
+      "emery",
+      "flint",
+      "gabbro"
     ],
     "watchapp": {
       "watchface": false
     },
     "companionApp": {
       "android": {
-        "url": "https://github.com/gcfrxbots/clairvoyance",
+        "url": "https://github.com/gcfrxbots/clairvoyance/releases/latest",
         "apps": [
           {
             "package": "com.rxdev.clairvoyance"

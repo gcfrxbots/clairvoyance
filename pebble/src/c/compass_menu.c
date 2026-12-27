@@ -4,8 +4,8 @@
 #include <pebble.h>
 #include <stdio.h>
 
-#define EMERY_W      200
-#define EMERY_H      228
+#define EMERY_W      PBL_DISPLAY_WIDTH
+#define EMERY_H      PBL_DISPLAY_HEIGHT
 #define NUM_ITEMS    5
 
 #define VIEW_TOP     36
@@ -174,13 +174,13 @@ static void draw_row_icon(GContext *ctx, int row_idx, int16_t cx, int16_t cy,
 
 static void menu_draw(Layer *layer, GContext *ctx) {
   (void)layer;
-  GColor bg = GColorFromRGB(0xFF, 0xFF, 0xAA);
+  GColor bg = COL_PARCHMENT;
   GColor slate = GColorBlack;
-  GColor gold = GColorFromRGB(0xAA, 0x55, 0x00);
-  GColor crimson = GColorFromRGB(0xAA, 0x00, 0x00);
-  GColor border_dim = GColorFromRGB(0xAA, 0xAA, 0x55);
-  GColor sub_light = GColorFromRGB(0x55, 0x55, 0x55);
-  GColor parchment_soft = GColorFromRGB(0xFF, 0xFF, 0xAA);
+  GColor gold = COL_BRONZE;
+  GColor crimson = COL_CRIMSON;
+  GColor border_dim = COL_SLATE_LT;
+  GColor sub_light = COL_SLATE;
+  GColor parchment_soft = COL_PARCHMENT;
 
   graphics_context_set_fill_color(ctx, bg);
   graphics_fill_rect(ctx, GRect(0, 0, EMERY_W, EMERY_H), 0, GCornerNone);
@@ -467,7 +467,7 @@ void compass_menu_show(CompassMenuFindNewCb find_new_cb,
   s_pending_max = poi_store_get()->max_pois;
 
   s_menu_win = window_create();
-  window_set_background_color(s_menu_win, GColorFromRGB(0xFF, 0xFF, 0xAA));
+  window_set_background_color(s_menu_win, COL_PARCHMENT);
   window_set_click_config_provider(s_menu_win, menu_click_config);
   window_set_window_handlers(s_menu_win, (WindowHandlers){
     .load = menu_win_load,

@@ -7,15 +7,15 @@
 #include <stdio.h>
 #include <string.h>
 
-#define EMERY_W       200
-#define EMERY_H       228
-#define COMPASS_H     58
+#define EMERY_W       PBL_DISPLAY_WIDTH
+#define EMERY_H       PBL_DISPLAY_HEIGHT
+#define COMPASS_H     ((EMERY_H <= 180) ? 46 : 58)
 #define XP_BAR_H      13
-#define HEADER_TOTAL  (COMPASS_H + XP_BAR_H) // 71px compact top header
+#define HEADER_TOTAL  (COMPASS_H + XP_BAR_H)
 #define RAIL_W        6
-#define RAIL_X        (EMERY_W - RAIL_W)     // 194
-#define CARD_X        10
-#define CARD_W        (EMERY_W - 34)         // 166
+#define RAIL_X        (EMERY_W - RAIL_W)
+#define CARD_X        PBL_IF_ROUND_ELSE(20, 10)
+#define CARD_W        (EMERY_W - CARD_X - 24)
 #define ROW_H         68
 #define ROW_H_2LINE   92
 #define DIV_H         28
@@ -23,6 +23,15 @@
 #define DETAIL_HDR_H  62
 #define DETAIL_MAX_SY 96
 #define ANIM_MS       20                     // 50 Hz silky smooth animations
+
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wexpansion-to-defined"
+#if PBL_API_EXISTS(touch_service_subscribe)
+#define CV_HAS_TOUCH 1
+#else
+#define CV_HAS_TOUCH 0
+#endif
+#pragma GCC diagnostic pop
 
 typedef enum {
   ModeList = 0,
@@ -34,6 +43,7 @@ typedef enum {
   ModeChestAnim,
   ModeActivateAnim,
   ModeConfirmDest,
+  ModeCompassFull,
 } OverlayMode;
 
 static Window *s_win = NULL;
@@ -72,6 +82,37 @@ static uint8_t s_voice_btn_sel = 0;
 static uint8_t s_act_tick = 0; // 0..47 Set Active Quest choreography
 static bool s_top_bump_armed = false;
 static int16_t s_pending_dest_poi_idx = -1;
+static int16_t s_compass_exp_t = 0;      // 0..100 expand animation
+static bool s_compass_expanding = false;
+static bool s_confirm_from_full = false;
+
+static const uint16_t k_range_steps[] = {
+  150, 250, 400, 600, 800, 1200, 1609, 2414, 3219, 4828, 8047, 12070, 16094
+};
+#define NUM_RANGE_STEPS ((int)(sizeof(k_range_steps) / sizeof(k_range_steps[0])))
+
+static void step_compass_range(int8_t dir) {
+  uint16_t cur = compass_ui_get_target_range();
+  int best = 0;
+  int32_t best_diff = 99999;
+  for (int i = 0; i < NUM_RANGE_STEPS; i++) {
+    int32_t d = (int32_t)k_range_steps[i] - (int32_t)cur;
+    if (d < 0) d = -d;
+    if (d < best_diff) {
+      best_diff = d;
+      best = i;
+    }
+  }
+  int next = best + dir;
+  if (next < 0) next = 0;
+  if (next >= NUM_RANGE_STEPS) next = NUM_RANGE_STEPS - 1;
+  uint16_t next_r = k_range_steps[next];
+  poi_store_get()->range_m = next_r;
+  compass_ui_animate_range(next_r, dir);
+  comm_send_set_range(next_r);
+  static const uint32_t k_tick[] = { 15 };
+  vibes_enqueue_custom_pattern((VibePattern){ .durations = k_tick, .num_segments = 1 });
+}
 #ifdef PBL_MICROPHONE
 static DictationSession *s_dictation = NULL;
 static char s_voice_buf[96];
@@ -84,7 +125,7 @@ static uint8_t s_chest_imp = 1;
 static bool s_chest_level_up = false;
 static uint8_t s_chest_tick = 0;
 
-#ifdef PBL_PLATFORM_EMERY
+#if CV_HAS_TOUCH
 static bool s_touch_active = false;
 static bool s_touch_in_compass = false;
 static bool s_touch_dragging = false;
@@ -596,7 +637,7 @@ static void anim_cb(void *ctx) {
   }
 
   // Fluid 50 Hz touch momentum/inertia OR proportional ease-out button scroll
-#ifdef PBL_PLATFORM_EMERY
+#if CV_HAS_TOUCH
   if (s_touch_inertia) {
     if (s_touch_vel_y != 0) {
       int16_t next = (int16_t)(s_scroll_y + s_touch_vel_y);
@@ -643,6 +684,23 @@ static void anim_cb(void *ctx) {
   if (sh_diff != 0) {
     s_shutter_y = (int16_t)(s_shutter_y + smooth_step(sh_diff));
     keep = true;
+  }
+
+  // Full-screen compass expand / collapse animation
+  if (s_mode == ModeCompassFull) {
+    if (s_compass_expanding && s_compass_exp_t < 100) {
+      s_compass_exp_t = (int16_t)(s_compass_exp_t + 8);
+      if (s_compass_exp_t > 100) s_compass_exp_t = 100;
+      keep = true;
+    } else if (!s_compass_expanding && s_compass_exp_t > 0) {
+      s_compass_exp_t = (int16_t)(s_compass_exp_t - 9);
+      if (s_compass_exp_t <= 0) {
+        s_compass_exp_t = 0;
+        s_mode = ModeList;
+      } else {
+        keep = true;
+      }
+    }
   }
 
   // Persistent Accent Anchor morph (borderless right rail <-> detail top header band)
@@ -764,6 +822,7 @@ static void kick_anim(void) {
 static inline void fb_put_rgb_dither(uint8_t *fb_data, uint16_t stride,
                                      int16_t x, int16_t y,
                                      int16_t r, int16_t g, int16_t b) {
+#ifdef PBL_COLOR
   static const uint8_t k_bayer4[16] = {
      0,  8,  2, 10,
     12,  4, 14,  6,
@@ -779,6 +838,9 @@ static inline void fb_put_rgb_dither(uint8_t *fb_data, uint16_t stride,
   uint8_t qg = (uint8_t)((g + th) / 85); if (qg > 3) qg = 3;
   uint8_t qb = (uint8_t)((b + th) / 85); if (qb > 3) qb = 3;
   fb_data[y * stride + x] = (uint8_t)(0xC0 | (qr << 4) | (qg << 2) | qb);
+#else
+  (void)fb_data; (void)stride; (void)x; (void)y; (void)r; (void)g; (void)b;
+#endif
 }
 
 static void fb_draw_xp_finial_diamond(uint8_t *fb_data, uint16_t stride,
@@ -841,6 +903,7 @@ static void draw_xp_bar(GContext *ctx, int16_t y) {
   const int16_t gold_outer_r = 170, gold_outer_g = 85, gold_outer_b = 0;   // #AA5500 WindsorTan
   const int16_t gold_inner_r = 255, gold_inner_g = 170, gold_inner_b = 0;  // #FFAA00 ChromeYellow
 
+#ifdef PBL_COLOR
   GBitmap *fb = graphics_capture_frame_buffer(ctx);
   if (fb) {
     uint8_t *fb_data = gbitmap_get_data(fb);
@@ -848,14 +911,14 @@ static void draw_xp_bar(GContext *ctx, int16_t y) {
 
     // Flanking filigree spines + diamond end-finials (dead-center at spine_y = bar_y + 5)
     int16_t spine_y = (int16_t)(bar_y + bar_h / 2);
-    for (int16_t x = 1; x <= 9; x++) {
+    for (int16_t x = 1; x < bar_x; x++) {
       fb_put_rgb_dither(fb_data, stride, x, spine_y, gold_outer_r, gold_outer_g, gold_outer_b);
     }
-    for (int16_t x = 190; x <= 198; x++) {
+    for (int16_t x = (int16_t)(bar_x1 + 1); x < EMERY_W - 1; x++) {
       fb_put_rgb_dither(fb_data, stride, x, spine_y, gold_outer_r, gold_outer_g, gold_outer_b);
     }
-    fb_draw_xp_finial_diamond(fb_data, stride, 5, spine_y);
-    fb_draw_xp_finial_diamond(fb_data, stride, 194, spine_y);
+    fb_draw_xp_finial_diamond(fb_data, stride, (int16_t)(bar_x / 2), spine_y);
+    fb_draw_xp_finial_diamond(fb_data, stride, (int16_t)(EMERY_W - 1 - bar_x / 2), spine_y);
 
     // Interior fill shrunk inside the 2px inner gold border (rows bar_y+2..bar_y1-2, height 7px)
     for (int16_t py = (int16_t)(bar_y + 2); py <= (int16_t)(bar_y1 - 2); py++) {
@@ -864,14 +927,14 @@ static void draw_xp_bar(GContext *ctx, int16_t y) {
         if (rel_x < fill_w) {
           int16_t rr = fill_r, gg = fill_g, bb = fill_b;
           if (py == bar_y + 2) {
-            rr += 22; gg += 16; bb += 10; // Subtle top sheen on filled bar
+            rr += 22; gg += 16; bb += 10;
           }
           if (fill_w > 1 && fill_w < inner_w && rel_x == fill_w - 1) {
-            rr += 26; gg += 18; bb += 10; // Bright leading-edge tip highlight
+            rr += 26; gg += 18; bb += 10;
           }
           fb_put_rgb_dither(fb_data, stride, px, py, rr, gg, bb);
         } else if (py == bar_y + 2) {
-          fb_put_rgb_dither(fb_data, stride, px, py, 28, 22, 22); // Recessed dark top track shadow
+          fb_put_rgb_dither(fb_data, stride, px, py, 28, 22, 22);
         } else {
           fb_put_rgb_dither(fb_data, stride, px, py, trk_r, trk_g, trk_b);
         }
@@ -879,9 +942,8 @@ static void draw_xp_bar(GContext *ctx, int16_t y) {
     }
 
     // Quarter-bar RPG segmentation ticks (25%, 50%, 75%) in solid bold gold
-    static const int16_t k_ticks[3] = { 55, 100, 145 };
-    for (int i = 0; i < 3; i++) {
-      int16_t tx = k_ticks[i];
+    for (int i = 1; i <= 3; i++) {
+      int16_t tx = (int16_t)(inner_x0 + (inner_w * i) / 4);
       if (has_label) {
         fb_put_rgb_dither(fb_data, stride, tx, (int16_t)(bar_y + 2), gold_inner_r, gold_inner_g, gold_inner_b);
         fb_put_rgb_dither(fb_data, stride, tx, (int16_t)(bar_y1 - 2), gold_inner_r, gold_inner_g, gold_inner_b);
@@ -892,8 +954,6 @@ static void draw_xp_bar(GContext *ctx, int16_t y) {
       }
     }
 
-    // Bold 2px solid hardware-gold INNER border strictly within bar_x..bar_x1, bar_y..bar_y1
-    // Outer 1px chamfered rim: solid deep dark gold #AA5500
     for (int16_t px = (int16_t)(bar_x + 2); px <= (int16_t)(bar_x1 - 2); px++) {
       fb_put_rgb_dither(fb_data, stride, px, bar_y, gold_outer_r, gold_outer_g, gold_outer_b);
       fb_put_rgb_dither(fb_data, stride, px, bar_y1, gold_outer_r, gold_outer_g, gold_outer_b);
@@ -902,7 +962,6 @@ static void draw_xp_bar(GContext *ctx, int16_t y) {
       fb_put_rgb_dither(fb_data, stride, bar_x, py, gold_outer_r, gold_outer_g, gold_outer_b);
       fb_put_rgb_dither(fb_data, stride, bar_x1, py, gold_outer_r, gold_outer_g, gold_outer_b);
     }
-    // Inner 1px rim (all 4 sides): solid bold metallic gold #FFAA00
     for (int16_t px = (int16_t)(bar_x + 1); px <= (int16_t)(bar_x1 - 1); px++) {
       fb_put_rgb_dither(fb_data, stride, px, (int16_t)(bar_y + 1), gold_inner_r, gold_inner_g, gold_inner_b);
       fb_put_rgb_dither(fb_data, stride, px, (int16_t)(bar_y1 - 1), gold_inner_r, gold_inner_g, gold_inner_b);
@@ -912,15 +971,19 @@ static void draw_xp_bar(GContext *ctx, int16_t y) {
       fb_put_rgb_dither(fb_data, stride, (int16_t)(bar_x1 - 1), py, gold_inner_r, gold_inner_g, gold_inner_b);
     }
 
-    // Subtle brass center pips on border when bar has no label
     if (!has_label) {
       fb_put_rgb_dither(fb_data, stride, EMERY_W / 2, bar_y, gold_inner_r, gold_inner_g, gold_inner_b);
       fb_put_rgb_dither(fb_data, stride, EMERY_W / 2, bar_y1, gold_inner_r, gold_inner_g, gold_inner_b);
     }
 
     graphics_release_frame_buffer(ctx, fb);
-  } else {
-    graphics_context_set_fill_color(ctx, COL_SLATE);
+  } else
+#endif
+  {
+    (void)fill_r; (void)fill_g; (void)fill_b;
+    (void)gold_outer_r; (void)gold_outer_g; (void)gold_outer_b;
+    (void)gold_inner_r; (void)gold_inner_g; (void)gold_inner_b;
+    graphics_context_set_fill_color(ctx, GColorWhite);
     graphics_fill_rect(ctx, GRect(bar_x, bar_y, bar_w, bar_h), 2, GCornersAll);
     if (fill_w > 0) {
       graphics_context_set_fill_color(ctx, COL_CRIMSON);
@@ -1115,16 +1178,33 @@ static void draw_list_view(Layer *layer, GContext *ctx) {
   // 5) Borderless quests with thin 1px dividing lines + inline day dividers + enlarged diamonds
   ensure_quest_layout_cache(st);
   if (st->quest_count == 0) {
-    int16_t ey = (int16_t)(top_y + HEADER_TOTAL + 20);
+    int16_t ey = (int16_t)(top_y + HEADER_TOTAL + 16);
     if (ey < EMERY_H) {
-      graphics_context_set_text_color(ctx, COL_OBSIDIAN);
-      graphics_draw_text(ctx, "Journal Empty", fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD),
-                         GRect(CARD_X, ey, CARD_W, 24),
-                         GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
-      graphics_context_set_text_color(ctx, COL_SLATE);
-      graphics_draw_text(ctx, "UP: New Quest", fonts_get_system_font(FONT_KEY_GOTHIC_14),
-                         GRect(CARD_X, ey + 26, CARD_W, 18),
-                         GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
+      bool bt_off = (st->status_code == STATUS_ERROR && strcmp(st->status_text, "BT_OFF") == 0);
+      bool no_app = (st->status_code == STATUS_ERROR && strcmp(st->status_text, "NO_APP") == 0);
+      if (bt_off || no_app) {
+        graphics_context_set_text_color(ctx, COL_CRIMSON);
+        graphics_draw_text(ctx, bt_off ? "Phone Disconnected" : "Companion Needed",
+                           fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD),
+                           GRect(CARD_X, ey, CARD_W, 24),
+                           GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
+        graphics_context_set_text_color(ctx, COL_OBSIDIAN);
+        graphics_draw_text(ctx, bt_off
+                               ? "Check Bluetooth &\nthe Pebble app."
+                               : "Install & open\nClairvoyance on Android",
+                           fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD),
+                           GRect(CARD_X, ey + 26, CARD_W, 38),
+                           GTextOverflowModeWordWrap, GTextAlignmentCenter, NULL);
+      } else {
+        graphics_context_set_text_color(ctx, COL_OBSIDIAN);
+        graphics_draw_text(ctx, "Journal Empty", fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD),
+                           GRect(CARD_X, ey, CARD_W, 24),
+                           GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
+        graphics_context_set_text_color(ctx, COL_SLATE);
+        graphics_draw_text(ctx, "UP: New Quest", fonts_get_system_font(FONT_KEY_GOTHIC_14),
+                           GRect(CARD_X, ey + 26, CARD_W, 18),
+                           GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
+      }
     }
   } else {
     int8_t bounce = current_icon_bounce();
@@ -1316,6 +1396,7 @@ static void draw_scroll_roller(GContext *ctx, int16_t x, int16_t y, int16_t w) {
 
 // Pan the entire rendered Quest Log framebuffer cleanly off-screen to the left during Swoosh
 static void shift_framebuffer_left(GContext *ctx, int16_t shift_px) {
+#ifdef PBL_COLOR
   if (shift_px <= 0 || shift_px >= EMERY_W) return;
   GBitmap *fb = graphics_capture_frame_buffer(ctx);
   if (!fb) return;
@@ -1327,6 +1408,9 @@ static void shift_framebuffer_left(GContext *ctx, int16_t shift_px) {
     memmove(&row[0], &row[shift_px], (size_t)copy_w);
   }
   graphics_release_frame_buffer(ctx, fb);
+#else
+  (void)ctx; (void)shift_px;
+#endif
 }
 
 static void draw_detail_view(GContext *ctx, const ClairvoyanceState *st) {
@@ -1510,6 +1594,18 @@ static void draw_detail_view(GContext *ctx, const ClairvoyanceState *st) {
 
 static void draw_overlay(Layer *layer, GContext *ctx) {
   const ClairvoyanceState *st = poi_store_get();
+
+  if (s_mode == ModeCompassFull) {
+    int16_t e = ease_out_pct(s_compass_exp_t);
+    if (e < 100) {
+      draw_list_view(layer, ctx);
+    }
+    compass_ui_draw_expanded(layer, ctx, e);
+    if (e < 96) {
+      draw_xp_bar(ctx, lerp16(COMPASS_H, EMERY_H, e));
+    }
+    return;
+  }
 
   if (s_mode == ModeChestAnim) {
     draw_chest_overlay(ctx);
@@ -2031,6 +2127,10 @@ static void oracle_decide_selected(bool accept) {
 
 static void up_click(ClickRecognizerRef r, void *ctx) {
   (void)r; (void)ctx;
+  if (s_mode == ModeCompassFull) {
+    step_compass_range(+1);
+    return;
+  }
   if (s_mode == ModeDetail || s_mode == ModeConfirmOffLoc) {
     if (s_mode == ModeDetail && s_detail_btn_sel > 0) {
       s_detail_btn_sel--;
@@ -2093,6 +2193,10 @@ static void up_click(ClickRecognizerRef r, void *ctx) {
 static void down_click(ClickRecognizerRef r, void *ctx) {
   (void)r; (void)ctx;
   const ClairvoyanceState *st = poi_store_get();
+  if (s_mode == ModeCompassFull) {
+    step_compass_range(-1);
+    return;
+  }
   if (s_mode == ModeDetail || s_mode == ModeConfirmOffLoc) {
     if (s_mode == ModeDetail && s_detail_btn_sel < 2) {
       s_detail_btn_sel++;
@@ -2149,13 +2253,34 @@ static void select_click(ClickRecognizerRef r, void *ctx) {
     if (s_layer) layer_mark_dirty(s_layer);
     return;
   }
+  if (s_mode == ModeCompassFull) {
+    if (s_compass_exp_t >= 70) {
+      int16_t f = compass_ui_get_focused_poi_index();
+      if (f >= 0) {
+        s_pending_dest_poi_idx = f;
+        s_confirm_from_full = true;
+        s_mode = ModeConfirmDest;
+        if (s_layer) layer_mark_dirty(s_layer);
+      } else {
+        compass_ui_trigger_pause();
+      }
+    }
+    return;
+  }
   if (s_mode == ModeConfirmDest) {
     if (s_pending_dest_poi_idx >= 0) {
       comm_send_set_dest((uint8_t)s_pending_dest_poi_idx);
       vibes_short_pulse();
     }
     s_pending_dest_poi_idx = -1;
-    s_mode = ModeList;
+    if (s_confirm_from_full) {
+      s_confirm_from_full = false;
+      s_mode = ModeCompassFull;
+      s_compass_expanding = true;
+      s_compass_exp_t = 100;
+    } else {
+      s_mode = ModeList;
+    }
     if (s_layer) layer_mark_dirty(s_layer);
     return;
   }
@@ -2236,7 +2361,12 @@ static void select_click(ClickRecognizerRef r, void *ctx) {
 
 static void select_long_click(ClickRecognizerRef r, void *ctx) {
   (void)r; (void)ctx;
-  if (s_mode == ModeDetail) {
+  if (s_mode == ModeList && !s_shutter_open) {
+    s_mode = ModeCompassFull;
+    s_compass_expanding = true;
+    vibes_short_pulse();
+    kick_anim();
+  } else if (s_mode == ModeDetail) {
     if (selected_quest_is_active()) {
       complete_selected_quest(false);
     } else {
@@ -2247,6 +2377,24 @@ static void select_long_click(ClickRecognizerRef r, void *ctx) {
 
 static void back_click(ClickRecognizerRef r, void *ctx) {
   (void)r; (void)ctx;
+  if (s_mode == ModeCompassFull) {
+    s_compass_expanding = false;
+    kick_anim();
+    return;
+  }
+  if (s_mode == ModeConfirmDest) {
+    s_pending_dest_poi_idx = -1;
+    if (s_confirm_from_full) {
+      s_confirm_from_full = false;
+      s_mode = ModeCompassFull;
+      s_compass_expanding = true;
+      s_compass_exp_t = 100;
+    } else {
+      s_mode = ModeList;
+    }
+    if (s_layer) layer_mark_dirty(s_layer);
+    return;
+  }
   if (s_mode == ModeDetail || s_mode == ModeConfirmOffLoc) {
     close_detail_animated();
     return;
@@ -2284,7 +2432,7 @@ static void click_config(void *ctx) {
   window_single_click_subscribe(BUTTON_ID_BACK, back_click);
 }
 
-#ifdef PBL_PLATFORM_EMERY
+#if CV_HAS_TOUCH
 static void overlay_touch_handler(const TouchEvent *ev, void *ctx) {
   (void)ctx;
   if (!ev) return;
@@ -2302,7 +2450,8 @@ static void overlay_touch_handler(const TouchEvent *ev, void *ctx) {
     s_touch_prev_x = ev->x;
     s_touch_prev_y = ev->y;
     s_touch_start_scroll = s_scroll_y;
-    s_touch_in_compass = (!s_shutter_open && s_mode == ModeList && ev->y >= s_shutter_y &&
+    s_touch_in_compass = (s_mode == ModeCompassFull) ||
+                         (!s_shutter_open && s_mode == ModeList && ev->y >= s_shutter_y &&
                           (ev->y + s_scroll_y - s_shutter_y) < COMPASS_H);
     if (s_touch_in_compass) {
       compass_ui_touch_pan_begin();
@@ -2321,7 +2470,11 @@ static void overlay_touch_handler(const TouchEvent *ev, void *ctx) {
     }
     int16_t step_y = (int16_t)(ev->y - s_touch_prev_y);
     s_touch_prev_y = ev->y;
-    if (s_touch_dragging && s_mode == ModeList) {
+    if (s_touch_dragging && s_mode == ModeCompassFull) {
+      int16_t step_x = (int16_t)(ev->x - s_touch_prev_x);
+      s_touch_prev_x = ev->x;
+      compass_ui_touch_pan_by(step_x);
+    } else if (s_touch_dragging && s_mode == ModeList) {
       if (s_touch_started_shutter_open) {
         if (s_shutter_open) {
           int16_t sh = (int16_t)(SHUTTER_H + dy);
@@ -2432,13 +2585,29 @@ static void overlay_touch_handler(const TouchEvent *ev, void *ctx) {
 
     if (s_mode == ModeChestAnim) {
       s_mode = ModeList;
+    } else if (s_mode == ModeCompassFull) {
+      int16_t hit_idx = compass_ui_hit_test_poi(ev->x);
+      if (hit_idx >= 0) {
+        s_pending_dest_poi_idx = hit_idx;
+        s_confirm_from_full = true;
+        s_mode = ModeConfirmDest;
+      } else {
+        compass_ui_trigger_pause();
+      }
     } else if (s_mode == ModeConfirmDest) {
       if (ev->x >= EMERY_W / 2 && s_pending_dest_poi_idx >= 0) {
         comm_send_set_dest((uint8_t)s_pending_dest_poi_idx);
         vibes_short_pulse();
       }
       s_pending_dest_poi_idx = -1;
-      s_mode = ModeList;
+      if (s_confirm_from_full) {
+        s_confirm_from_full = false;
+        s_mode = ModeCompassFull;
+        s_compass_expanding = true;
+        s_compass_exp_t = 100;
+      } else {
+        s_mode = ModeList;
+      }
     } else if (s_mode == ModeConfirmOffLoc) {
       int16_t sheet_top = (int16_t)(DETAIL_HDR_H - s_detail_scroll_y + 11);
       int16_t box_top = (int16_t)(sheet_top + 96);
@@ -2552,7 +2721,7 @@ static void win_load(Window *w) {
     s_inline_div_tick = 1;
     kick_anim();
   }
-#ifdef PBL_PLATFORM_EMERY
+#if CV_HAS_TOUCH
   touch_service_subscribe(overlay_touch_handler, NULL);
 #endif
 }
@@ -2560,7 +2729,7 @@ static void win_load(Window *w) {
 static void win_unload(Window *w) {
   (void)w;
   stop_timer();
-#ifdef PBL_PLATFORM_EMERY
+#if CV_HAS_TOUCH
   touch_service_unsubscribe();
 #endif
   compass_ui_deinit();

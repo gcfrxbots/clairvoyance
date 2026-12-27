@@ -50,10 +50,11 @@ class ClairvoyancePebbleListenerService : BasePebbleListenerService() {
         }
         if (msgType == ClairvoyanceProtocol.MSG_W2P_STOP.toUInt()) {
             ClairvoyanceWatchSessionService.scheduleStop(this)
-        } else {
-            acquireBoundedWakeLock("Clairvoyance:WatchMsg", WAKELOCK_MS)
-            ClairvoyanceWatchSessionService.startWatchActivity(this)
+            app.pebbleBridge.onWatchMessage(data, watch)
+            return ReceiveResult.Ack
         }
+        acquireBoundedWakeLock("Clairvoyance:WatchMsg", WAKELOCK_MS)
+        ClairvoyanceWatchSessionService.startWatchActivity(this)
         app.pebbleBridge.onWatchMessage(data, watch)
         return ReceiveResult.Ack
     }
@@ -70,6 +71,6 @@ class ClairvoyancePebbleListenerService : BasePebbleListenerService() {
 
     companion object {
         private const val TAG = "ClairvoyanceListener"
-        private const val WAKELOCK_MS = 35_000L
+        private const val WAKELOCK_MS = 45_000L
     }
 }

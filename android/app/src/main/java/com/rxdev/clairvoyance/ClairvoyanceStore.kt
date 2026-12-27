@@ -2,8 +2,7 @@ package com.rxdev.clairvoyance
 
 import android.content.Context
 import android.content.SharedPreferences
-import androidx.security.crypto.EncryptedSharedPreferences
-import androidx.security.crypto.MasterKey
+import com.keepebble.core.clairvoyance.ClairvoyanceProtocol
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -101,6 +100,7 @@ data class CvSettings(
     val mapsHistoryHintEnabled: Boolean = true,
     val arrivalNotifyEnabled: Boolean = true,
     val keepBacklightOnWatch: Boolean = true,
+    val backgroundWatchSyncEnabled: Boolean = true,
     val headingMode: Int = 0, // 0 = Watch Compass, 2 = Phone Compass
     val maxPois: Int = 24,
     val rangeMeters: Int = 1600,
@@ -145,20 +145,11 @@ class ClairvoyanceStore(context: Context) {
     private val json = Json { ignoreUnknownKeys = true }
     private val prefs: SharedPreferences =
         appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-    private val securePrefs: SharedPreferences = runCatching {
-        val masterKey = MasterKey.Builder(appContext)
-            .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
-            .build()
-        EncryptedSharedPreferences.create(
-            appContext,
-            SECURE_PREFS_NAME,
-            masterKey,
-            EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
-            EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM,
-        )
-    }.getOrElse {
-        appContext.getSharedPreferences(SECURE_PREFS_NAME + "_fallback", Context.MODE_PRIVATE)
-    }
+    private val secretStore = KeystoreSecretStore(
+        context = appContext,
+        prefsName = SECURE_PREFS_NAME,
+        keyAlias = SECURE_KEY_ALIAS,
+    )
 
     fun load(): CvSettings {
         val raw = prefs.getString(KEY_SETTINGS_JSON, null) ?: return CvSettings()
@@ -180,12 +171,22 @@ class ClairvoyanceStore(context: Context) {
         prefs.edit().putString(KEY_CACHED_QUESTS_JSON, json.encodeToString(quests)).apply()
     }
 
-    fun getToken(key: String): String? = securePrefs.getString(key, null)?.takeIf { it.isNotBlank() }
+    fun loadCachedPois(): List<ClairvoyanceProtocol.NearbyPoi> {
+        val raw = prefs.getString(KEY_CACHED_POIS_JSON, null) ?: return emptyList()
+        return runCatching {
+            json.decodeFromString<List<CachedPoiDto>>(raw).map { it.toNearbyPoi() }
+        }.getOrDefault(emptyList())
+    }
+
+    fun saveCachedPois(pois: List<ClairvoyanceProtocol.NearbyPoi>) {
+        val dtos = pois.map { CachedPoiDto.fromNearbyPoi(it) }
+        prefs.edit().putString(KEY_CACHED_POIS_JSON, json.encodeToString(dtos)).apply()
+    }
+
+    fun getToken(key: String): String? = secretStore.getString(key, null)?.takeIf { it.isNotBlank() }
 
     fun saveToken(key: String, value: String?) {
-        val editor = securePrefs.edit()
-        if (value.isNullOrBlank()) editor.remove(key) else editor.putString(key, value.trim())
-        editor.apply()
+        if (value.isNullOrBlank()) secretStore.remove(key) else runCatching { secretStore.putString(key, value.trim()) }
     }
 
     fun getStoredTokenKeys(): Set<String> = listOf(
@@ -197,9 +198,11 @@ class ClairvoyanceStore(context: Context) {
 
     companion object {
         private const val PREFS_NAME = "clairvoyance_store_prefs"
-        private const val SECURE_PREFS_NAME = "clairvoyance_secure_tokens"
+        private const val SECURE_PREFS_NAME = "clairvoyance_secure_tokens_v2"
+        private const val SECURE_KEY_ALIAS = "clairvoyance_tokens_aes_gcm_key"
         private const val KEY_SETTINGS_JSON = "settings_json"
         private const val KEY_CACHED_QUESTS_JSON = "cached_quests_json"
+        private const val KEY_CACHED_POIS_JSON = "cached_pois_json"
 
         const val TOKEN_GEMINI = "gemini"
         const val TOKEN_GMAIL = "gmail"
@@ -211,5 +214,56 @@ class ClairvoyanceStore(context: Context) {
         const val TOKEN_KEEP_ANDROID_ID = "keep_android_id"
         const val TOKEN_KEEP_ACCESS = "keep_access_token"
         const val TOKEN_KEEP_ACCESS_EXPIRY = "keep_access_expiry"
+    }
+
+    @Serializable
+    private data class CachedPoiDto(
+        val id: String,
+        val name: String,
+        val lat: Double,
+        val lon: Double,
+        val iconId: Int,
+        val bearingDeg: Int,
+        val distanceMeters: Int,
+        val primaryType: String = "",
+        val categoryId: String = ClairvoyanceProtocol.PoiCategory.CIVIC_OTHER.id,
+        val priorityRank: Int = 6,
+        val isDestination: Boolean = false,
+        val isParking: Boolean = false,
+        val isHome: Boolean = false,
+    ) {
+        fun toNearbyPoi(): ClairvoyanceProtocol.NearbyPoi = ClairvoyanceProtocol.NearbyPoi(
+            id = id,
+            name = name,
+            lat = lat,
+            lon = lon,
+            iconId = iconId,
+            bearingDeg = bearingDeg,
+            distanceMeters = distanceMeters,
+            primaryType = primaryType,
+            category = ClairvoyanceProtocol.PoiCategory.fromId(categoryId) ?: ClairvoyanceProtocol.PoiCategory.CIVIC_OTHER,
+            priorityRank = priorityRank,
+            isDestination = isDestination,
+            isParking = isParking,
+            isHome = isHome,
+        )
+
+        companion object {
+            fun fromNearbyPoi(p: ClairvoyanceProtocol.NearbyPoi): CachedPoiDto = CachedPoiDto(
+                id = p.id,
+                name = p.name,
+                lat = p.lat,
+                lon = p.lon,
+                iconId = p.iconId,
+                bearingDeg = p.bearingDeg,
+                distanceMeters = p.distanceMeters,
+                primaryType = p.primaryType,
+                categoryId = p.category.id,
+                priorityRank = p.priorityRank,
+                isDestination = p.isDestination,
+                isParking = p.isParking,
+                isHome = p.isHome,
+            )
+        }
     }
 }

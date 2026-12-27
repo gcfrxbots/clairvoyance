@@ -42,7 +42,12 @@ static void load_cached_quests(void) {
 }
 
 static uint8_t normalize_heading_mode(uint8_t mode) {
+#ifdef PBL_COMPASS
   return (mode == HEADING_PHONE) ? HEADING_PHONE : HEADING_WATCH;
+#else
+  (void)mode;
+  return HEADING_PHONE;
+#endif
 }
 
 void poi_store_init(void) {
@@ -51,7 +56,11 @@ void poi_store_init(void) {
   s_state.speed_tier = 0;
   s_state.heading_mode = persist_exists(PERSIST_KEY_HEADING_MODE)
       ? normalize_heading_mode((uint8_t)persist_read_int(PERSIST_KEY_HEADING_MODE))
+#ifdef PBL_COMPASS
       : HEADING_WATCH;
+#else
+      : HEADING_PHONE;
+#endif
   s_state.keep_backlight = persist_exists(PERSIST_KEY_BACKLIGHT)
       ? persist_read_bool(PERSIST_KEY_BACKLIGHT)
       : true;

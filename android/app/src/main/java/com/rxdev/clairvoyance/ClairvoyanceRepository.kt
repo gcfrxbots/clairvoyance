@@ -182,8 +182,19 @@ class ClairvoyanceRepository(
     private var lastSentWatchHeadingMs: Long = 0L
     private var cachedMapsNavQuery: String? = null
     private var cachedMapsNavPlace: CvPlace? = null
+    private var cachedAutoGroceryPlace: CvPlace? = null
+    private var cachedAutoGroceryLat: Double? = null
+    private var cachedAutoGroceryLon: Double? = null
+    @Volatile
+    private var manualRangeHoldUntilMs: Long = 0L
+    @Volatile
+    private var manualRangeAnchorLat: Double? = null
+    @Volatile
+    private var manualRangeAnchorLon: Double? = null
     private var dynamicRangeJob: Job? = null
     private val osmMutex = Mutex()
+    private val refreshMutex = Mutex()
+    private val watchPushMutex = Mutex()
     private var rawOsmCandidates: List<ClairvoyanceProtocol.NearbyPoi> = emptyList()
     private var lastOsmFetchLat: Double? = null
     private var lastOsmFetchLon: Double? = null
@@ -195,10 +206,12 @@ class ClairvoyanceRepository(
     private val _uiState = MutableStateFlow(
         store.load().let { st ->
             val initialQuests = buildInitialCachedQuests(st)
+            val initialPois = store.loadCachedPois()
             val xpProg = ClairvoyanceProtocol.computeLevelProgress(st.totalXp)
             CvUiState(
                 settings = st,
                 quests = initialQuests,
+                pois = initialPois,
                 rangeMeters = st.rangeMeters.coerceIn(MIN_RANGE_METERS, MAX_RANGE_METERS),
                 xpProgress = xpProg,
                 oracleSuggestions = st.pendingOracleSuggestions,
@@ -208,6 +221,97 @@ class ClairvoyanceRepository(
         },
     )
     val uiState: StateFlow<CvUiState> = _uiState.asStateFlow()
+
+    private fun isNearHome(place: CvPlace, home: CvPlace?): Boolean {
+        if (place.isHome || place.label.equals("Home", ignoreCase = true)) return true
+        if (home != null && (home.lat != 0.0 || home.lon != 0.0) &&
+            (place.lat != 0.0 || place.lon != 0.0) &&
+            ClairvoyanceProtocol.haversineMeters(place.lat, place.lon, home.lat, home.lon) <= 50.0
+        ) {
+            return true
+        }
+        return false
+    }
+
+    private fun preferredGroceryPlace(st: CvSettings): CvPlace? {
+        for (k in listOf("grocery store", "grocery", "supermarket", "groceries")) {
+            val cand = st.preferredCategoryPlaces[k] ?: continue
+            if (!isNearHome(cand, st.homeLocation) && cand.label.isNotBlank()) {
+                return cand.copy(isHome = false)
+            }
+        }
+        return null
+    }
+
+    private suspend fun resolveGroceryStorePlace(
+        anchorLat: Double?,
+        anchorLon: Double?,
+        st: CvSettings,
+    ): CvPlace {
+        preferredGroceryPlace(st)?.let { return it }
+
+        if (anchorLat != null && anchorLon != null) {
+            val cached = cachedAutoGroceryPlace
+            if (cached != null && !isNearHome(cached, st.homeLocation) &&
+                cachedAutoGroceryLat != null && cachedAutoGroceryLon != null &&
+                ClairvoyanceProtocol.haversineMeters(cachedAutoGroceryLat!!, cachedAutoGroceryLon!!, anchorLat, anchorLon) < 500.0
+            ) {
+                return cached
+            }
+
+            val pool = (rawOsmCandidates + _uiState.value.pois)
+                .filter { p ->
+                    !p.isHome && !p.isParking &&
+                        (p.lat != 0.0 || p.lon != 0.0) &&
+                        !isNearHome(CvPlace(p.name, p.lat, p.lon, isHome = p.isHome), st.homeLocation)
+                }
+            val groceryTypes = setOf("supermarket", "grocery", "greengrocer")
+            val fromPool = pool
+                .filter { it.primaryType.lowercase() in groceryTypes }
+                .minByOrNull { ClairvoyanceProtocol.haversineMeters(anchorLat, anchorLon, it.lat, it.lon) }
+                ?: pool
+                    .filter { it.primaryType.equals("convenience", ignoreCase = true) }
+                    .minByOrNull { ClairvoyanceProtocol.haversineMeters(anchorLat, anchorLon, it.lat, it.lon) }
+            if (fromPool != null) {
+                val place = CvPlace(fromPool.name.ifBlank { "Grocery Store" }, fromPool.lat, fromPool.lon, isHome = false)
+                cachedAutoGroceryPlace = place
+                cachedAutoGroceryLat = anchorLat
+                cachedAutoGroceryLon = anchorLon
+                return place
+            }
+
+            val queries = listOf("supermarket", "grocery store")
+            for (q in queries) {
+                val hits = withTimeoutOrNull(4_000L) {
+                    osmClient.searchTextPhotonOsm(q, anchorLat, anchorLon, limit = 5).getOrNull()
+                }.orEmpty()
+                val best = hits
+                    .filter { p ->
+                        val dist = ClairvoyanceProtocol.haversineMeters(anchorLat, anchorLon, p.lat, p.lon)
+                        dist <= 25_000.0 && !isNearHome(CvPlace(p.name, p.lat, p.lon), st.homeLocation)
+                    }
+                    .minByOrNull { ClairvoyanceProtocol.haversineMeters(anchorLat, anchorLon, it.lat, it.lon) }
+                if (best != null) {
+                    val place = CvPlace(best.name.ifBlank { "Grocery Store" }, best.lat, best.lon, isHome = false)
+                    cachedAutoGroceryPlace = place
+                    cachedAutoGroceryLat = anchorLat
+                    cachedAutoGroceryLon = anchorLon
+                    return place
+                }
+            }
+
+            val fallback = withTimeoutOrNull(4_000L) { resolvePlace("grocery store", anchorLat, anchorLon) }
+            if (fallback != null && !isNearHome(fallback, st.homeLocation)) {
+                val clean = fallback.copy(isHome = false)
+                cachedAutoGroceryPlace = clean
+                cachedAutoGroceryLat = anchorLat
+                cachedAutoGroceryLon = anchorLon
+                return clean
+            }
+        }
+
+        return CvPlace("Grocery Store", 0.0, 0.0, isHome = false)
+    }
 
     private fun buildInitialCachedQuests(st: CvSettings): List<CvQuest> {
         val cached = store.loadCachedQuests()
@@ -219,24 +323,35 @@ class ClairvoyanceRepository(
             }
             .distinctBy { it.id }
             .map { q ->
+                val isGrocery = q.id == "keep_grocery_quest" || q.locationCategory.equals("grocery store", ignoreCase = true)
                 val ov = st.questOverrides[q.id]
                 val withOv = if (ov != null) {
+                    val ovLoc = if (isGrocery && ov.location != null && isNearHome(ov.location, st.homeLocation)) {
+                        null
+                    } else ov.location
                     q.copy(
                         title = ov.title,
                         notes = ov.notes,
                         dueEpochMs = ov.dueEpochMs,
                         dueLabel = ov.dueLabel,
                         importance = ov.importance,
-                        location = ov.location ?: q.location,
+                        location = ovLoc ?: q.location,
                         locationCategory = ov.locationCategory.ifBlank { q.locationCategory },
                     )
                 } else q
                 val prefLoc = if (withOv.location == null && withOv.locationCategory.isNotBlank()) {
                     st.preferredCategoryPlaces[withOv.locationCategory.lowercase()]
                 } else null
-                withOv.copy(location = withOv.location ?: prefLoc)
+                val rawLoc = withOv.location ?: prefLoc
+                val finalLoc = if (isGrocery && (rawLoc == null || isNearHome(rawLoc, st.homeLocation))) {
+                    preferredGroceryPlace(st)
+                        ?: cachedAutoGroceryPlace
+                        ?: CvPlace("Grocery Store", 0.0, 0.0, isHome = false)
+                } else rawLoc
+                withOv.copy(location = finalLoc)
             }
-        return sortQuests(merged, st.activeQuestId, st.sortMode)
+        val deduped = deduplicateOpenQuests(merged, st.activeQuestId, st.questOverrides)
+        return sortQuests(deduped, st.activeQuestId, st.sortMode)
     }
 
     fun attachPebbleBridge(b: ClairvoyancePebbleBridge) {
@@ -415,7 +530,7 @@ class ClairvoyanceRepository(
         }
     }
 
-    fun setWatchActive(active: Boolean) {
+    fun setWatchActive(active: Boolean, triggerRefresh: Boolean = true) {
         watchActive = active
         _uiState.update {
             it.copy(
@@ -424,11 +539,28 @@ class ClairvoyanceRepository(
             )
         }
         updateSensorState()
-        if (active) {
+        if (active && triggerRefresh) {
             scope.launch(Dispatchers.IO) {
                 refreshAll(pushToWatch = true)
             }
         }
+    }
+
+    suspend fun pushCachedSnapshotImmediately(): Boolean {
+        val cur = _uiState.value
+        val st = store.load()
+        val quests = if (cur.quests.isNotEmpty()) cur.quests else buildInitialCachedQuests(st)
+        val pois = if (cur.pois.isNotEmpty()) cur.pois else store.loadCachedPois()
+        if (cur.quests.isEmpty() || cur.pois.isEmpty()) {
+            _uiState.update {
+                it.copy(
+                    settings = st,
+                    quests = quests,
+                    pois = pois,
+                )
+            }
+        }
+        return pushWatchSnapshot()
     }
 
     fun onWatchCompassCalibChanged(needsCalib: Boolean) {
@@ -657,7 +789,11 @@ class ClairvoyanceRepository(
         return ClairvoyanceProtocol.haversineMeters(uLat, uLon, loc.lat, loc.lon) <= 250.0
     }
 
-    suspend fun refreshAll(pushToWatch: Boolean = watchActive, forcePushToWatch: Boolean = false) {
+    suspend fun refreshAll(pushToWatch: Boolean = watchActive, forcePushToWatch: Boolean = false) = refreshMutex.withLock {
+        refreshAllLocked(pushToWatch = pushToWatch, forcePushToWatch = forcePushToWatch)
+    }
+
+    private suspend fun refreshAllLocked(pushToWatch: Boolean, forcePushToWatch: Boolean) {
         _uiState.update { it.copy(syncing = true, errorText = null) }
         val st = store.load()
         val nowMs = System.currentTimeMillis()
@@ -769,7 +905,10 @@ class ClairvoyanceRepository(
                         val count = matched?.uncheckedItems?.size ?: 0
                         val minQty = st.keepMinItemsForQuest.coerceAtLeast(1)
                         if (count >= minQty) {
-                            val prefLoc = st.preferredCategoryPlaces["grocery store"]
+                            val anchorLoc = updateLastKnownLocation()
+                            val anchorLat = anchorLoc?.latitude ?: st.homeLocation?.lat
+                            val anchorLon = anchorLoc?.longitude ?: st.homeLocation?.lon
+                            val groceryLoc = resolveGroceryStorePlace(anchorLat, anchorLon, st)
                             val dueMs = nowMs + 86_400_000L
                             listOf(
                                 CvQuest(
@@ -780,7 +919,7 @@ class ClairvoyanceRepository(
                                     dueEpochMs = dueMs,
                                     dueLabel = TodoIntegrationsClient.formatDueLabel(dueMs, nowMs).first,
                                     importance = 3,
-                                    location = prefLoc,
+                                    location = groceryLoc,
                                     locationCategory = "grocery store",
                                     entryType = "task",
                                 ),
@@ -864,25 +1003,36 @@ class ClairvoyanceRepository(
             }
             .distinctBy { it.id }
             .map { q ->
+                val isGrocery = q.id == "keep_grocery_quest" || q.locationCategory.equals("grocery store", ignoreCase = true)
                 val ov = currentSt.questOverrides[q.id]
                 val merged = if (ov != null) {
+                    val ovLoc = if (isGrocery && ov.location != null && isNearHome(ov.location, currentSt.homeLocation)) {
+                        null
+                    } else ov.location
                     q.copy(
                         title = ov.title,
                         notes = ov.notes,
                         dueEpochMs = ov.dueEpochMs,
                         dueLabel = ov.dueLabel,
                         importance = ov.importance,
-                        location = ov.location ?: q.location,
+                        location = ovLoc ?: q.location,
                         locationCategory = ov.locationCategory.ifBlank { q.locationCategory },
                     )
                 } else q
                 val prefLoc = if (merged.location == null && merged.locationCategory.isNotBlank()) {
                     currentSt.preferredCategoryPlaces[merged.locationCategory.lowercase()]
                 } else null
-                merged.copy(location = merged.location ?: prefLoc)
+                val rawLoc = merged.location ?: prefLoc
+                val finalLoc = if (isGrocery && (rawLoc == null || isNearHome(rawLoc, currentSt.homeLocation))) {
+                    preferredGroceryPlace(currentSt)
+                        ?: cachedAutoGroceryPlace
+                        ?: CvPlace("Grocery Store", 0.0, 0.0, isHome = false)
+                } else rawLoc
+                merged.copy(location = finalLoc)
             }
 
-        val sorted = sortQuests(combined, currentSt.activeQuestId, currentSt.sortMode)
+        val deduped = deduplicateOpenQuests(combined, currentSt.activeQuestId, currentSt.questOverrides)
+        val sorted = sortQuests(deduped, currentSt.activeQuestId, currentSt.sortMode)
         if (currentSt.activeQuestId != null && sorted.none { it.id == currentSt.activeQuestId }) {
             currentSt = store.update { it.copy(activeQuestId = null) }
         }
@@ -914,6 +1064,9 @@ class ClairvoyanceRepository(
             )
             effectiveRangeM = scaledRange
             pois = selectedPois
+            if (pois.isNotEmpty()) {
+                store.saveCachedPois(pois)
+            }
             if (scaledRange != currentSt.rangeMeters) {
                 currentSt = store.update { it.copy(rangeMeters = scaledRange) }
             }
@@ -1100,25 +1253,37 @@ class ClairvoyanceRepository(
             destination = destPoi,
             parking = parkingPoi,
             home = homePoi,
+            manualRangeOverride = isManualRangeHeld(anchorLat, anchorLon),
         )
         return scaledRange to selected
     }
 
+    private fun isManualRangeHeld(anchorLat: Double, anchorLon: Double): Boolean {
+        if (System.currentTimeMillis() >= manualRangeHoldUntilMs) return false
+        val mLat = manualRangeAnchorLat ?: return true
+        val mLon = manualRangeAnchorLon ?: return true
+        return ClairvoyanceProtocol.haversineMeters(mLat, mLon, anchorLat, anchorLon) <= OSM_REFETCH_MOVE_M
+    }
+
     private fun startRadiusFloor(currentRange: Int): Int = currentRange.coerceIn(MIN_RANGE_METERS, MAX_RANGE_METERS)
 
-    private suspend fun evaluateDynamicCompassRange() {
+    private suspend fun evaluateDynamicCompassRange(forceFetchIfExpanded: Boolean = false) {
         val loc = updateLastKnownLocation()
         val st = store.load()
         val anchorLat = loc?.latitude ?: st.homeLocation?.lat ?: return
         val anchorLon = loc?.longitude ?: st.homeLocation?.lon ?: return
         val prevState = _uiState.value
+        val needMoreRadius = forceFetchIfExpanded && st.rangeMeters > lastOsmFetchRadiusM
         val (scaledRange, selectedPois) = refreshAndScalePois(
             anchorLat = anchorLat,
             anchorLon = anchorLon,
             settings = st,
             quests = prevState.quests,
-            forceFetch = false,
+            forceFetch = needMoreRadius,
         )
+        if (selectedPois.isNotEmpty()) {
+            store.saveCachedPois(selectedPois)
+        }
         val rangeChanged = scaledRange != prevState.rangeMeters
         val poisChanged = selectedPois.map { "${it.id}:${it.distanceMeters / 10}:${it.bearingDeg / 2}:${it.isDestination}:${it.isHome}:${it.isParking}" } !=
             prevState.pois.map { "${it.id}:${it.distanceMeters / 10}:${it.bearingDeg / 2}:${it.isDestination}:${it.isHome}:${it.isParking}" }
@@ -1310,6 +1475,15 @@ class ClairvoyanceRepository(
     fun addManualQuest(title: String, notes: String = "", importance: Int = 2, dueEpochMs: Long = System.currentTimeMillis() + 86_400_000L, location: CvPlace? = null) {
         val clean = title.trim()
         if (clean.isEmpty()) return
+        val titleKey = GeminiLocationClient.normalizeQuestTitleKey(clean)
+        if (titleKey.isNotEmpty() && _uiState.value.quests.any {
+                !it.completed && !it.deleted &&
+                    GeminiLocationClient.normalizeQuestTitleKey(it.title) == titleKey
+            }
+        ) {
+            _uiState.update { it.copy(statusText = "Already in Quest Log: $clean") }
+            return
+        }
         val q = CvQuest(
             id = "manual_${UUID.randomUUID().toString().take(8)}",
             title = clean,
@@ -1328,17 +1502,47 @@ class ClairvoyanceRepository(
     }
 
     fun updateQuest(updated: CvQuest) {
+        val isGrocery = updated.id == "keep_grocery_quest" ||
+            updated.locationCategory.equals("grocery store", ignoreCase = true)
+        val taughtLoc = updated.location?.takeIf {
+            isGrocery && !it.isHome && it.label.isNotBlank() && !it.label.equals("Home", ignoreCase = true)
+        }
         val next = store.update { st ->
+            val withPref = if (taughtLoc != null && (taughtLoc.lat != 0.0 || taughtLoc.lon != 0.0)) {
+                st.copy(preferredCategoryPlaces = st.preferredCategoryPlaces + ("grocery store" to taughtLoc.copy(isHome = false)))
+            } else st
             if (updated.isTemporary || updated.source == "temp" || updated.source == "manual" || updated.source == "oracle" || updated.source == "voice") {
-                st.copy(manualQuests = st.manualQuests.map { if (it.id == updated.id) updated else it })
+                withPref.copy(manualQuests = withPref.manualQuests.map { if (it.id == updated.id) updated else it })
             } else {
-                st.copy(questOverrides = st.questOverrides + (updated.id to updated))
+                withPref.copy(questOverrides = withPref.questOverrides + (updated.id to updated))
             }
         }
         val sorted = sortQuests(_uiState.value.quests.map { if (it.id == updated.id) updated else it }, next.activeQuestId, next.sortMode)
         store.saveCachedQuests(sorted)
         _uiState.update { it.copy(settings = next, quests = sorted) }
-        scope.launch(Dispatchers.IO) { refreshAll(pushToWatch = watchActive) }
+        scope.launch(Dispatchers.IO) {
+            if (taughtLoc != null && taughtLoc.lat == 0.0 && taughtLoc.lon == 0.0) {
+                val stNow = store.load()
+                val nearLat = _uiState.value.userLat ?: stNow.homeLocation?.lat
+                val nearLon = _uiState.value.userLon ?: stNow.homeLocation?.lon
+                val resolved = withTimeoutOrNull(4_000L) {
+                    resolvePlace(taughtLoc.label, nearLat, nearLon)
+                }?.takeIf { !isNearHome(it, stNow.homeLocation) }
+                if (resolved != null) {
+                    val savedPlace = resolved.copy(label = taughtLoc.label, isHome = false)
+                    val fixedQuest = updated.copy(location = savedPlace)
+                    store.update { cur ->
+                        cur.copy(
+                            preferredCategoryPlaces = cur.preferredCategoryPlaces + ("grocery store" to savedPlace),
+                            questOverrides = if (updated.source == "keep" || updated.source == "calendar" || updated.source == "todoist" || updated.source == "ticktick" || updated.source == "gtasks") {
+                                cur.questOverrides + (updated.id to fixedQuest)
+                            } else cur.questOverrides,
+                        )
+                    }
+                }
+            }
+            refreshAll(pushToWatch = watchActive)
+        }
     }
 
     fun deleteQuest(quest: CvQuest) {
@@ -1737,9 +1941,18 @@ class ClairvoyanceRepository(
         val keptForBatch = mutableListOf<Pair<String, String>>()
         val keptRecs = mutableListOf<GeminiLocationClient.RecommendedQuest>()
         var filteredCount = 0
+        val existingTitleKeys = existingQuestList
+            .mapNotNull { GeminiLocationClient.normalizeQuestTitleKey(it.title).takeIf { s -> s.isNotEmpty() } }
+            .toSet()
         for (rec in rawRecs) {
+            if (GeminiLocationClient.isLowValuePassiveEmailQuest(rec.title, rec.reason)) {
+                filteredCount++
+                continue
+            }
             val k = rec.title.lowercase().trim()
+            val titleKey = GeminiLocationClient.normalizeQuestTitleKey(rec.title)
             val isDismissed = k in st.dismissedOracleKeys ||
+                (titleKey.isNotEmpty() && titleKey in existingTitleKeys) ||
                 allDismissed.any { entry ->
                     GeminiLocationClient.isSimilarToDismissed(
                         candidateTitle = rec.title,
@@ -1824,6 +2037,27 @@ class ClairvoyanceRepository(
 
     fun acceptOracleSuggestion(sug: CvOracleSuggestion, forcePushToWatch: Boolean = false) {
         val st = store.load()
+        val sugTitleKey = GeminiLocationClient.normalizeQuestTitleKey(sug.title)
+        val alreadyExists = sugTitleKey.isNotEmpty() && _uiState.value.quests.any {
+            !it.completed && !it.deleted &&
+                GeminiLocationClient.normalizeQuestTitleKey(it.title) == sugTitleKey
+        }
+        if (alreadyExists) {
+            val next = store.update { cur ->
+                cur.copy(
+                    dismissedOracleKeys = cur.dismissedOracleKeys + sug.key,
+                    pendingOracleSuggestions = cur.pendingOracleSuggestions.filterNot { it.key == sug.key },
+                )
+            }
+            _uiState.update {
+                it.copy(
+                    settings = next,
+                    oracleSuggestions = it.oracleSuggestions.filterNot { o -> o.key == sug.key },
+                    statusText = "Already in Quest Log: ${sug.title}",
+                )
+            }
+            return
+        }
         val catKey = sug.locationCategory.lowercase().trim()
         val saved = if (catKey.isNotBlank()) st.preferredCategoryPlaces[catKey] else null
         val promptNeeded = sug.needsLocationPrompt && saved == null && catKey.isNotBlank()
@@ -2218,11 +2452,14 @@ class ClairvoyanceRepository(
 
     fun adjustRange(rangeM: Int) {
         val clamped = rangeM.coerceIn(MIN_RANGE_METERS, MAX_RANGE_METERS)
+        manualRangeHoldUntilMs = System.currentTimeMillis() + 30_000L
+        manualRangeAnchorLat = _uiState.value.userLat ?: store.load().homeLocation?.lat
+        manualRangeAnchorLon = _uiState.value.userLon ?: store.load().homeLocation?.lon
         val next = store.update { it.copy(rangeMeters = clamped) }
         _uiState.update { it.copy(settings = next, rangeMeters = clamped) }
         scope.launch(Dispatchers.IO) {
             pushWatchSettingsNow()
-            evaluateDynamicCompassRange()
+            evaluateDynamicCompassRange(forceFetchIfExpanded = true)
         }
     }
 
@@ -2816,10 +3053,10 @@ class ClairvoyanceRepository(
         }
     }
 
-    suspend fun pushWatchSnapshot(): Boolean {
+    suspend fun pushWatchSnapshot(): Boolean = watchPushMutex.withLock {
         val b = bridge ?: run {
             _uiState.update { it.copy(watchSyncStatus = "Pebble bridge unavailable.") }
-            return false
+            return@withLock false
         }
         if (_uiState.value.userLat == null || _uiState.value.userLon == null) {
             updateLastKnownLocation()
@@ -2863,7 +3100,7 @@ class ClairvoyanceRepository(
                 },
             )
         }
-        return anyOk
+        anyOk
     }
 
     companion object {
@@ -2916,9 +3153,41 @@ class ClairvoyanceRepository(
             }
         }
 
+        fun deduplicateOpenQuests(
+            quests: List<CvQuest>,
+            activeQuestId: String?,
+            overrides: Map<String, CvQuest>,
+        ): List<CvQuest> {
+            val userSources = setOf("manual", "oracle", "voice", "temp")
+            val winnersByKey = LinkedHashMap<String, CvQuest>()
+            for (q in quests) {
+                val key = GeminiLocationClient.normalizeQuestTitleKey(q.title).ifBlank { q.id }
+                val existing = winnersByKey[key]
+                if (existing == null) {
+                    winnersByKey[key] = q
+                } else {
+                    val qIsActive = q.id == activeQuestId
+                    val eIsActive = existing.id == activeQuestId
+                    val qHasOv = q.id in overrides
+                    val eHasOv = existing.id in overrides
+                    val qIsUser = q.source in userSources
+                    val eIsUser = existing.source in userSources
+                    val takeNew = when {
+                        qIsActive != eIsActive -> qIsActive
+                        qHasOv != eHasOv -> qHasOv
+                        qIsUser != eIsUser -> qIsUser
+                        else -> q.dueEpochMs < existing.dueEpochMs
+                    }
+                    if (takeNew) winnersByKey[key] = q
+                }
+            }
+            return winnersByKey.values.toList()
+        }
+
         /**
          * Dynamically scales the compass range (150m..10mi) so normal POIs (excluding Home,
          * Parking, and active Destination) stay between 8 and [targetMaxPois].
+         * When [manualRangeOverride] is true, honors [currentRangeM] strictly.
          */
         fun computeDynamicRangeAndPois(
             candidates: List<ClairvoyanceProtocol.NearbyPoi>,
@@ -2928,37 +3197,40 @@ class ClairvoyanceRepository(
             destination: ClairvoyanceProtocol.NearbyPoi? = null,
             parking: ClairvoyanceProtocol.NearbyPoi? = null,
             home: ClairvoyanceProtocol.NearbyPoi? = null,
+            manualRangeOverride: Boolean = false,
         ): Pair<Int, List<ClairvoyanceProtocol.NearbyPoi>> {
             val maxP = targetMaxPois.coerceIn(MIN_COMPASS_POIS, 64)
             var rangeM = currentRangeM.coerceIn(MIN_RANGE_METERS, MAX_RANGE_METERS)
-            val normalWithinMax = candidates
-                .asSequence()
-                .filter { !it.isDestination && !it.isParking && !it.isHome }
-                .filter { cand ->
-                    if (destination != null && (destination.lat != 0.0 || destination.lon != 0.0) &&
-                        ClairvoyanceProtocol.haversineMeters(cand.lat, cand.lon, destination.lat, destination.lon) <= 20.0
-                    ) return@filter false
-                    if (home != null && (home.lat != 0.0 || home.lon != 0.0) &&
-                        ClairvoyanceProtocol.haversineMeters(cand.lat, cand.lon, home.lat, home.lon) <= 20.0
-                    ) return@filter false
-                    if (parking != null && (parking.lat != 0.0 || parking.lon != 0.0) &&
-                        ClairvoyanceProtocol.haversineMeters(cand.lat, cand.lon, parking.lat, parking.lon) <= 20.0
-                    ) return@filter false
-                    true
-                }
-                .distinctBy { it.id.ifBlank { "${it.name}:${it.lat}:${it.lon}" } }
-                .filter { it.distanceMeters <= MAX_RANGE_METERS }
-                .sortedBy { it.distanceMeters }
-                .toList()
+            if (!manualRangeOverride) {
+                val normalWithinMax = candidates
+                    .asSequence()
+                    .filter { !it.isDestination && !it.isParking && !it.isHome }
+                    .filter { cand ->
+                        if (destination != null && (destination.lat != 0.0 || destination.lon != 0.0) &&
+                            ClairvoyanceProtocol.haversineMeters(cand.lat, cand.lon, destination.lat, destination.lon) <= 20.0
+                        ) return@filter false
+                        if (home != null && (home.lat != 0.0 || home.lon != 0.0) &&
+                            ClairvoyanceProtocol.haversineMeters(cand.lat, cand.lon, home.lat, home.lon) <= 20.0
+                        ) return@filter false
+                        if (parking != null && (parking.lat != 0.0 || parking.lon != 0.0) &&
+                            ClairvoyanceProtocol.haversineMeters(cand.lat, cand.lon, parking.lat, parking.lon) <= 20.0
+                        ) return@filter false
+                        true
+                    }
+                    .distinctBy { it.id.ifBlank { "${it.name}:${it.lat}:${it.lon}" } }
+                    .filter { it.distanceMeters <= MAX_RANGE_METERS }
+                    .sortedBy { it.distanceMeters }
+                    .toList()
 
-            val countInRange = normalWithinMax.count { it.distanceMeters <= rangeM }
-            rangeM = when {
-                normalWithinMax.size < MIN_COMPASS_POIS -> MAX_RANGE_METERS
-                countInRange < MIN_COMPASS_POIS ->
-                    (normalWithinMax[MIN_COMPASS_POIS - 1].distanceMeters + 50).coerceIn(MIN_RANGE_METERS, MAX_RANGE_METERS)
-                countInRange > maxP ->
-                    normalWithinMax[maxP - 1].distanceMeters.coerceIn(MIN_RANGE_METERS, MAX_RANGE_METERS)
-                else -> rangeM
+                val countInRange = normalWithinMax.count { it.distanceMeters <= rangeM }
+                rangeM = when {
+                    normalWithinMax.size < MIN_COMPASS_POIS -> MAX_RANGE_METERS
+                    countInRange < MIN_COMPASS_POIS ->
+                        (normalWithinMax[MIN_COMPASS_POIS - 1].distanceMeters + 50).coerceIn(MIN_RANGE_METERS, MAX_RANGE_METERS)
+                    countInRange > maxP ->
+                        normalWithinMax[maxP - 1].distanceMeters.coerceIn(MIN_RANGE_METERS, MAX_RANGE_METERS)
+                    else -> rangeM
+                }
             }
 
             val selected = ClairvoyanceProtocol.selectPrioritizedPois(

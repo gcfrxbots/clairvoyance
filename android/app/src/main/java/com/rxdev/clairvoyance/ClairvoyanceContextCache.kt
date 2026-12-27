@@ -1,9 +1,6 @@
 package com.rxdev.clairvoyance
 
 import android.content.Context
-import android.content.SharedPreferences
-import androidx.security.crypto.EncryptedSharedPreferences
-import androidx.security.crypto.MasterKey
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -40,57 +37,45 @@ class ClairvoyanceContextCache(context: Context) {
     private val appContext = context.applicationContext
     private val json = Json { ignoreUnknownKeys = true }
 
-    private val encryptedPrefs: SharedPreferences? = runCatching {
-        val masterKey = MasterKey.Builder(appContext)
-            .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
-            .build()
-        EncryptedSharedPreferences.create(
-            appContext,
-            CACHE_PREFS_NAME,
-            masterKey,
-            EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
-            EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM,
-        )
-    }.getOrNull()
+    private val secretStore = KeystoreSecretStore(
+        context = appContext,
+        prefsName = CACHE_PREFS_NAME,
+        keyAlias = CACHE_KEY_ALIAS,
+    )
 
     fun loadSmsCache(): SmsContextCache {
-        val raw = encryptedPrefs?.getString(KEY_SMS_CACHE, null) ?: return SmsContextCache()
+        val raw = secretStore.getString(KEY_SMS_CACHE, null) ?: return SmsContextCache()
         return runCatching { json.decodeFromString<SmsContextCache>(raw) }.getOrDefault(SmsContextCache())
     }
 
     fun saveSmsCache(cache: SmsContextCache) {
-        val prefs = encryptedPrefs ?: return
-        runCatching {
-            prefs.edit().putString(KEY_SMS_CACHE, json.encodeToString(cache)).apply()
-        }
+        runCatching { secretStore.putString(KEY_SMS_CACHE, json.encodeToString(cache)) }
     }
 
     fun clearSmsCache() {
-        encryptedPrefs?.edit()?.remove(KEY_SMS_CACHE)?.apply()
+        secretStore.remove(KEY_SMS_CACHE)
     }
 
     fun loadGmailCache(): GmailContextCache {
-        val raw = encryptedPrefs?.getString(KEY_GMAIL_CACHE, null) ?: return GmailContextCache()
+        val raw = secretStore.getString(KEY_GMAIL_CACHE, null) ?: return GmailContextCache()
         return runCatching { json.decodeFromString<GmailContextCache>(raw) }.getOrDefault(GmailContextCache())
     }
 
     fun saveGmailCache(cache: GmailContextCache) {
-        val prefs = encryptedPrefs ?: return
-        runCatching {
-            prefs.edit().putString(KEY_GMAIL_CACHE, json.encodeToString(cache)).apply()
-        }
+        runCatching { secretStore.putString(KEY_GMAIL_CACHE, json.encodeToString(cache)) }
     }
 
     fun clearGmailCache() {
-        encryptedPrefs?.edit()?.remove(KEY_GMAIL_CACHE)?.apply()
+        secretStore.remove(KEY_GMAIL_CACHE)
     }
 
     fun clearAll() {
-        encryptedPrefs?.edit()?.clear()?.apply()
+        secretStore.clear()
     }
 
     companion object {
-        private const val CACHE_PREFS_NAME = "clairvoyance_context_cache"
+        private const val CACHE_PREFS_NAME = "clairvoyance_context_cache_v2"
+        private const val CACHE_KEY_ALIAS = "clairvoyance_context_aes_gcm_key"
         private const val KEY_SMS_CACHE = "sms_cache_json"
         private const val KEY_GMAIL_CACHE = "gmail_cache_json"
         const val SMS_FULL_REFRESH_TTL_MS = 24L * 60L * 60L * 1000L

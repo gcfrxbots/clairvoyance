@@ -73,7 +73,8 @@
 #define MAX_QUEST_LOC_BYTES   24
 #define MAX_ORACLE_ITEMS      10
 
-// Official RxDev Palette (ZERO yellow, ZERO green on Pebble 64-color!)
+// Official RxDev Palette (ZERO yellow, ZERO green on Pebble 64-color; crisp B&W on diorite/flint)
+#ifdef PBL_COLOR
 #define COL_PARCHMENT   GColorFromRGB(0xFF, 0xEA, 0xD4) // Lighter warm parchment (2x2 dithered on Pebble)
 #define COL_CARD_BG     GColorWhite                     // Clean high-contrast card interior
 #define COL_CRIMSON     GColorDarkCandyAppleRed         // Vibrant matching crimson #AA0000 on Pebble 64-color
@@ -82,7 +83,18 @@
 #define COL_SLATE       GColorDarkGray                  // 0x555555 neutral muted text & compass bar
 #define COL_SLATE_LT    GColorLightGray                 // 0xAAAAAA subtle inactive trim
 #define COL_OBSIDIAN    GColorFromRGB(0x0C, 0x09, 0x10) // Crisp obsidian black #0C0910
-#define COL_DARK_RED    GColorBulgarianRose // Deep dark red #550000 for quest marker stroke
+#define COL_DARK_RED    GColorBulgarianRose             // Deep dark red #550000 for quest marker stroke
+#else
+#define COL_PARCHMENT   GColorWhite
+#define COL_CARD_BG     GColorWhite
+#define COL_CRIMSON     GColorBlack
+#define COL_CRIMSON_LT  GColorBlack
+#define COL_BRONZE      GColorBlack
+#define COL_SLATE       GColorBlack
+#define COL_SLATE_LT    GColorBlack
+#define COL_OBSIDIAN    GColorBlack
+#define COL_DARK_RED    GColorBlack
+#endif
 
 // Packed calibration flag in KEY_PHONE_HEADING bit 15
 #define PHONE_HEADING_CALIB_FLAG 0x8000

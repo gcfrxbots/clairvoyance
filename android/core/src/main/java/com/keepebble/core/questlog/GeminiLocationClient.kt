@@ -311,7 +311,8 @@ class GeminiLocationClient(
 
             PRIORITIZATION & FILTERING (CRITICAL):
             - Rank the most OBVIOUS, pressing, directly actionable requests FIRST (e.g. "Can you go buy cheese?" -> high priority; "Dentist appointment Dec 28 at 2pm" -> high priority; "Pay electric bill due Friday" -> high priority).
-            - STRICTLY IGNORE spam, marketing, newsletters, OTP codes, generic promotional blasts, AND passive low-urgency informational alerts like "Package delivered", "Your order shipped", receipts, or FYI updates that do not require clear user action.
+            - STRICTLY IGNORE spam, marketing, newsletters, OTP codes, generic promotional blasts, AND automated portal/account notification emails like "Your document is ready", "Statement is ready", "E-statement / tax document available", "Receipt", "Order confirmation", "Package delivered", "Your order shipped", "Policy/terms update", "Monthly summary", "Account notice", or no-reply informational alerts.
+            - NEVER create quests titled "Review <document/statement/notice/receipt/order/email/summary>", "View ...", "Read ...", "Check ...", or "Download ..." from automated emails. Only recommend a review task if a real human personally asked the user to review something (e.g. a text/email from a person asking "Can you review my draft?"), or if there is a concrete payment/signature/RSVP deadline.
 
             IMPORTANCE RULES:
             - Assign "importance" from 1 to 5 (1 = tiny simple chore, 2 = routine errand, 3 = normal priority, 4 = important deadline/appointment, 5 = crucial/urgent).
@@ -1225,6 +1226,49 @@ class GeminiLocationClient(
             "call", "pay", "send", "book", "schedule", "visit", "meet", "fix",
             "clean", "wash", "drop", "check", "reply", "cancel", "return", "submit",
         )
+
+        private val PASSIVE_VERB_PREFIXES = listOf(
+            "review ", "view ", "read ", "check ", "check out ",
+            "download ", "open ", "look at ", "see ",
+        )
+
+        private val CONCRETE_OBLIGATION_CUES = listOf(
+            "pay ", "payment due", "bill due", "overdue", "sign ", "signature",
+            "rsvp", "reply to ", "respond to ", "submit ", "due by", "due on",
+            "text from ", "sms from ", "asked you", "can you review", "please review my",
+        )
+
+        private val PASSIVE_EMAIL_NOUNS = listOf(
+            "document", "statement", "receipt", "notice", "summary", "report",
+            "letter", "message", "email", "portal", "account", "policy", "terms",
+            "disclosure", "update", "alert", "confirmation", "order", "shipment",
+            "delivery", "package", "activity", "file", "pdf", "billing", "invoice",
+        )
+
+        private val AUTOMATED_NOTICE_CUES = listOf(
+            "document is ready", "statement is ready", "ready to view", "ready for review",
+            "is ready", "is now available", "available to view", "package delivered",
+            "has been delivered", "order shipped", "receipt", "email", "gmail",
+            "notification", "automated", "no-reply", "noreply",
+        )
+
+        fun normalizeQuestTitleKey(title: String): String =
+            normalizeRawPhrase(title)
+
+        /**
+         * Filters out low-value passive quests such as "Review document" or "View statement"
+         * generated from automated portal/account emails, while keeping human requests
+         * and concrete payment/signature/RSVP obligations.
+         */
+        fun isLowValuePassiveEmailQuest(title: String, reason: String): Boolean {
+            val t = title.trim().lowercase()
+            val r = reason.trim().lowercase()
+            if (PASSIVE_VERB_PREFIXES.none { t.startsWith(it) }) return false
+            val combined = "$t $r"
+            if (CONCRETE_OBLIGATION_CUES.any { combined.contains(it) }) return false
+            return PASSIVE_EMAIL_NOUNS.any { t.contains(it) } ||
+                AUTOMATED_NOTICE_CUES.any { r.contains(it) }
+        }
 
         private fun normalizeRawPhrase(text: String): String =
             text.lowercase()

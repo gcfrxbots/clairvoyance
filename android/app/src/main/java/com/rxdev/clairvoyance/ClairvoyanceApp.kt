@@ -20,5 +20,8 @@ class ClairvoyanceApp : Application() {
         repository = ClairvoyanceRepository(this, store, scope)
         pebbleBridge = ClairvoyancePebbleBridge(this, repository, scope)
         repository.attachPebbleBridge(pebbleBridge)
+        if (store.load().backgroundWatchSyncEnabled) {
+            runCatching { ClairvoyanceWatchSessionService.startAlwaysOn(this) }
+        }
     }
 }

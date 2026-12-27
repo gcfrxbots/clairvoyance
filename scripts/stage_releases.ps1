@@ -14,7 +14,7 @@ if (-not (Test-Path $releasesDir)) {
 }
 
 $apkSource = Join-Path $repoRoot "android\app\build\outputs\apk\release\app-release.apk"
-$pbwCandidates = Get-ChildItem -Path (Join-Path $repoRoot "pebble\build") -Filter "*.pbw" -ErrorAction SilentlyContinue
+$pbwCandidates = Get-ChildItem -Path (Join-Path $repoRoot "pebble\build") -Filter "*.pbw" -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending
 $pbwSource = if ($pbwCandidates) { $pbwCandidates[0].FullName } else { "" }
 
 $gradlePath = Join-Path $repoRoot "android\app\build.gradle.kts"

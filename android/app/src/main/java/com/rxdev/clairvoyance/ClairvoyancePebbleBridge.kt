@@ -14,6 +14,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
 
 class ClairvoyancePebbleBridge(
     context: Context,
@@ -25,12 +26,27 @@ class ClairvoyancePebbleBridge(
     private var sender: DefaultPebbleSender? = null
     @Volatile
     private var activeWatch: WatchIdentifier? = null
+    @Volatile
+    private var lastWatchStartSyncMs: Long = 0L
+
+    private suspend fun handleWatchConnectSync(watch: WatchIdentifier?, forceRefresh: Boolean) {
+        if (watch != null) activeWatch = watch
+        repo.setWatchActive(true, triggerRefresh = false)
+        // Push cached quests & POIs immediately so the watch populates before network calls finish
+        repo.pushCachedSnapshotImmediately()
+        val now = System.currentTimeMillis()
+        if (forceRefresh || now - lastWatchStartSyncMs > 2_000L) {
+            lastWatchStartSyncMs = now
+            scope.launch(Dispatchers.IO) {
+                repo.refreshAll(pushToWatch = true, forcePushToWatch = true)
+            }
+        }
+    }
 
     fun onWatchOpened(watch: WatchIdentifier) {
         activeWatch = watch
-        repo.setWatchActive(true)
         scope.launch(Dispatchers.IO) {
-            repo.refreshAll(pushToWatch = true)
+            handleWatchConnectSync(watch, forceRefresh = false)
         }
     }
 
@@ -38,10 +54,10 @@ class ClairvoyancePebbleBridge(
         if (activeWatch == watch) {
             activeWatch = null
         }
-        repo.setWatchActive(false)
+        repo.setWatchActive(false, triggerRefresh = false)
     }
 
-    fun onWatchMessage(data: PebbleDictionary, watch: WatchIdentifier?) {
+    suspend fun onWatchMessage(data: PebbleDictionary, watch: WatchIdentifier?) {
         if (watch != null) activeWatch = watch
         val msgTypeInt = data.getUInt(ClairvoyanceProtocol.KEY_MSG_TYPE) ?: run {
             Log.w(TAG, "RX missing KEY_MSG_TYPE keys=${data.keys}")
@@ -56,8 +72,16 @@ class ClairvoyancePebbleBridge(
 
         when (msgType) {
             ClairvoyanceProtocol.MSG_W2P_START,
-            ClairvoyanceProtocol.MSG_W2P_REFRESH -> repo.setWatchActive(true)
-            ClairvoyanceProtocol.MSG_W2P_STOP -> repo.setWatchActive(false)
+            ClairvoyanceProtocol.MSG_W2P_REFRESH -> {
+                // Run cached push while PebbleKit2 service binding is still active so OS won't freeze process
+                withTimeoutOrNull(2_500L) {
+                    handleWatchConnectSync(
+                        watch = watch,
+                        forceRefresh = (msgType == ClairvoyanceProtocol.MSG_W2P_REFRESH),
+                    )
+                }
+            }
+            ClairvoyanceProtocol.MSG_W2P_STOP -> repo.setWatchActive(false, triggerRefresh = false)
             ClairvoyanceProtocol.MSG_W2P_SET_RANGE -> {
                 val r = data.getUInt(ClairvoyanceProtocol.KEY_RANGE_M) ?: return
                 repo.adjustRange(r)

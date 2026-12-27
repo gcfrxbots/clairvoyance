@@ -85,6 +85,9 @@ class ClairvoyanceMainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
+        if (app.store.load().backgroundWatchSyncEnabled) {
+            ClairvoyanceWatchSessionService.startAlwaysOn(this)
+        }
         app.repository.setForegroundActive(true)
     }
 
