@@ -50,6 +50,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Event
 import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material3.AlertDialog
@@ -182,6 +183,7 @@ fun ClairvoyanceMainScreen(
     var inspectedQuest by remember { mutableStateOf<CvQuest?>(null) }
     var activeQuestDetail by remember { mutableStateOf<CvQuest?>(null) }
     var activatingQuest by remember { mutableStateOf<CvQuest?>(null) }
+    var pendingActiveMapsQuest by remember { mutableStateOf<CvQuest?>(null) }
     var compassAppearTick by remember { mutableIntStateOf(0) }
     val listState = rememberLazyListState()
     val activateQuestWithAnim: (CvQuest) -> Unit = { q ->
@@ -192,6 +194,9 @@ fun ClairvoyanceMainScreen(
             listState.animateScrollToItem(0)
             delay(380L)
             compassAppearTick++
+            if (repo.isQuestNonHomeLocation(q)) {
+                pendingActiveMapsQuest = q
+            }
         }
     }
     var pendingCompassDest by remember { mutableStateOf<ClairvoyanceProtocol.NearbyPoi?>(null) }
@@ -659,6 +664,10 @@ fun ClairvoyanceMainScreen(
                 inspectedQuest = null
                 editingQuest = q
             },
+            onWriteToCalendar = {
+                inspectedQuest = null
+                repo.writeQuestToCalendar(q)
+            },
             onAbandon = {
                 inspectedQuest = null
                 repo.deleteQuest(q)
@@ -678,6 +687,10 @@ fun ClairvoyanceMainScreen(
                 } else {
                     confirmOffLocQuest = q
                 }
+            },
+            onWriteToCalendar = {
+                activeQuestDetail = null
+                repo.writeQuestToCalendar(q)
             },
             onSetInactive = {
                 activeQuestDetail = null
@@ -1085,6 +1098,39 @@ fun ClairvoyanceMainScreen(
                     }
                     OblivionButton(
                         onClick = {
+                            val updatedQuest = q.copy(
+                                title = title.trim().ifEmpty { q.title },
+                                notes = notes.trim(),
+                                dueLabel = dueLbl.trim().ifEmpty { q.dueLabel },
+                                importance = importance,
+                                location = if (locLbl.isNotBlank()) {
+                                    (q.location ?: CvPlace(locLbl, 0.0, 0.0)).copy(label = locLbl.trim())
+                                } else null,
+                            )
+                            repo.writeQuestToCalendar(updatedQuest)
+                        },
+                        containerColor = CvParchment,
+                        contentColor = CvObsidian,
+                        borderColor = CvObsidian,
+                        innerBorderColor = CvBrassDark,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(Icons.Default.Event, contentDescription = null, modifier = Modifier.size(16.dp), tint = CvCrimson)
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = "Write Quest to Calendar",
+                                fontFamily = FontFamily.Serif,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 13.sp,
+                            )
+                        }
+                    }
+                    OblivionButton(
+                        onClick = {
                             if (repo.isUserAtQuest(q)) {
                                 repo.completeQuest(q)
                             } else {
@@ -1147,6 +1193,47 @@ fun ClairvoyanceMainScreen(
                     contentColor = CvParchmentLight,
                 ) {
                     Text("Save", fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp))
+                }
+            },
+        )
+    }
+
+    // Prompt to open Google Maps when setting a non-Home quest as active
+    pendingActiveMapsQuest?.let { q ->
+        val locLabel = q.location?.label?.takeIf { it.isNotBlank() } ?: "Quest location"
+        AlertDialog(
+            onDismissRequest = { pendingActiveMapsQuest = null },
+            shape = OblivionShape(10f),
+            containerColor = CvParchmentLight,
+            title = {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    SkyrimQuestMarker(size = 20.dp, fill = CvCrimson, stroke = CvObsidian)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Set Maps Destination?", fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, color = CvObsidian)
+                }
+            },
+            text = {
+                Text(
+                    "Set $locLabel as your destination in Google Maps for \"${q.title}\"?",
+                    color = CvObsidian,
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingActiveMapsQuest = null }) {
+                    Text("Not Now", fontFamily = FontFamily.Serif, color = CvMutedInk)
+                }
+            },
+            confirmButton = {
+                OblivionButton(
+                    onClick = {
+                        repo.openQuestInGoogleMaps(q)
+                        pendingActiveMapsQuest = null
+                    },
+                    containerColor = CvCrimson,
+                    contentColor = CvParchmentLight,
+                ) {
+                    Text("Open Maps", fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp))
                 }
             },
         )
@@ -1409,6 +1496,7 @@ private fun ActiveQuestScrollDialog(
     quest: CvQuest,
     onDismiss: () -> Unit,
     onComplete: () -> Unit,
+    onWriteToCalendar: () -> Unit,
     onSetInactive: () -> Unit,
 ) {
     val unroll = remember(quest.id) { Animatable(0f) }
@@ -1437,7 +1525,7 @@ private fun ActiveQuestScrollDialog(
             ) {
                 ScrollRollerBar()
 
-                val targetHeightDp = if (quest.notes.isNotBlank()) 372.dp else 306.dp
+                val targetHeightDp = if (quest.notes.isNotBlank()) 426.dp else 360.dp
                 Box(
                     modifier = Modifier
                         .fillMaxWidth(0.90f)
@@ -1535,6 +1623,24 @@ private fun ActiveQuestScrollDialog(
                                 }
                             }
                             OblivionButton(
+                                onClick = onWriteToCalendar,
+                                containerColor = CvParchmentLight,
+                                contentColor = CvObsidian,
+                                borderColor = CvObsidian,
+                                innerBorderColor = CvBrassDark,
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.Center,
+                                ) {
+                                    Icon(Icons.Default.Event, contentDescription = null, modifier = Modifier.size(16.dp), tint = CvCrimson)
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Write to Calendar", fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                                }
+                            }
+                            OblivionButton(
                                 onClick = onSetInactive,
                                 containerColor = CvParchment,
                                 contentColor = CvObsidian,
@@ -1576,6 +1682,7 @@ private fun QuestInfoScrollDialog(
     onDismiss: () -> Unit,
     onSetActive: () -> Unit,
     onEdit: () -> Unit,
+    onWriteToCalendar: () -> Unit,
     onAbandon: () -> Unit,
 ) {
     val unroll = remember(quest.id) { Animatable(0f) }
@@ -1604,7 +1711,7 @@ private fun QuestInfoScrollDialog(
             ) {
                 ScrollRollerBar()
 
-                val targetHeightDp = if (quest.notes.isNotBlank()) 436.dp else 356.dp
+                val targetHeightDp = if (quest.notes.isNotBlank()) 486.dp else 408.dp
                 Box(
                     modifier = Modifier
                         .fillMaxWidth(0.90f)
@@ -1717,6 +1824,24 @@ private fun QuestInfoScrollDialog(
                                     RpgQuillIcon(size = 16.dp, color = CvObsidian)
                                     Spacer(Modifier.width(7.dp))
                                     Text("Edit Quest", fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                                }
+                            }
+                            OblivionButton(
+                                onClick = onWriteToCalendar,
+                                containerColor = CvParchmentLight,
+                                contentColor = CvObsidian,
+                                borderColor = CvObsidian,
+                                innerBorderColor = CvBrassDark,
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.Center,
+                                ) {
+                                    Icon(Icons.Default.Event, contentDescription = null, modifier = Modifier.size(15.dp), tint = CvCrimson)
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Write to Calendar", fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, fontSize = 13.sp)
                                 }
                             }
                             OblivionButton(

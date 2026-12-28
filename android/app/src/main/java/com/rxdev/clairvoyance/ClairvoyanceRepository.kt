@@ -1431,6 +1431,157 @@ class ClairvoyanceRepository(
         }
     }
 
+    fun isQuestNonHomeLocation(quest: CvQuest): Boolean {
+        val loc = quest.location ?: return false
+        val label = loc.label.trim()
+        if (loc.isHome) return false
+        if (label.isEmpty() || label.equals("Home", ignoreCase = true)) return false
+        val home = store.load().homeLocation
+        if (home != null && (home.lat != 0.0 || home.lon != 0.0) && (loc.lat != 0.0 || loc.lon != 0.0)) {
+            if (ClairvoyanceProtocol.haversineMeters(loc.lat, loc.lon, home.lat, home.lon) <= HOME_PARKING_HIDE_METERS) {
+                return false
+            }
+        }
+        return (loc.lat != 0.0 || loc.lon != 0.0) || label.isNotBlank()
+    }
+
+    fun openQuestInGoogleMaps(quest: CvQuest) {
+        val loc = quest.location ?: return
+        val hasCoords = loc.lat != 0.0 || loc.lon != 0.0
+        val navTarget = if (hasCoords) {
+            "google.navigation:q=${loc.lat},${loc.lon}"
+        } else {
+            "google.navigation:q=${Uri.encode(loc.label)}"
+        }
+        val launched = runCatching {
+            val navIntent = Intent(Intent.ACTION_VIEW, Uri.parse(navTarget)).apply {
+                setPackage("com.google.android.apps.maps")
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            appContext.startActivity(navIntent)
+        }.isSuccess
+        if (!launched) {
+            runCatching {
+                val geoUri = if (hasCoords) {
+                    "geo:${loc.lat},${loc.lon}?q=${loc.lat},${loc.lon}(${Uri.encode(loc.label)})"
+                } else {
+                    "geo:0,0?q=${Uri.encode(loc.label)}"
+                }
+                val geoIntent = Intent(Intent.ACTION_VIEW, Uri.parse(geoUri)).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                appContext.startActivity(geoIntent)
+            }
+        }
+        _uiState.update { it.copy(statusText = "Google Maps destination: ${loc.label}") }
+    }
+
+    fun writeQuestToCalendar(quest: CvQuest): Boolean {
+        val startMs = if (quest.dueEpochMs > 0L) quest.dueEpochMs else (System.currentTimeMillis() + 3_600_000L)
+        val endMs = startMs + 60L * 60_000L
+        val locLabel = quest.location?.let { loc ->
+            when {
+                loc.isHome -> store.load().homeLocation?.label ?: "Home"
+                else -> loc.label.trim()
+            }
+        }.orEmpty()
+        val canWrite = androidx.core.content.ContextCompat.checkSelfPermission(
+            appContext,
+            android.Manifest.permission.WRITE_CALENDAR,
+        ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+
+        if (canWrite) {
+            val calId = runCatching {
+                appContext.contentResolver.query(
+                    android.provider.CalendarContract.Calendars.CONTENT_URI,
+                    arrayOf(
+                        android.provider.CalendarContract.Calendars._ID,
+                        android.provider.CalendarContract.Calendars.IS_PRIMARY,
+                    ),
+                    "${android.provider.CalendarContract.Calendars.VISIBLE} = 1 AND ${android.provider.CalendarContract.Calendars.CALENDAR_ACCESS_LEVEL} >= ?",
+                    arrayOf(android.provider.CalendarContract.Calendars.CAL_ACCESS_CONTRIBUTOR.toString()),
+                    null,
+                )?.use { c ->
+                    var fallback: Long? = null
+                    while (c.moveToNext()) {
+                        val id = c.getLong(0)
+                        if (c.getInt(1) == 1) return@use id
+                        if (fallback == null) fallback = id
+                    }
+                    fallback
+                }
+            }.getOrNull()
+
+            if (calId != null) {
+                val inserted = runCatching {
+                    val values = android.content.ContentValues().apply {
+                        put(android.provider.CalendarContract.Events.CALENDAR_ID, calId)
+                        put(android.provider.CalendarContract.Events.TITLE, quest.title)
+                        if (quest.notes.isNotBlank()) {
+                            put(android.provider.CalendarContract.Events.DESCRIPTION, quest.notes)
+                        }
+                        put(android.provider.CalendarContract.Events.DTSTART, startMs)
+                        put(android.provider.CalendarContract.Events.DTEND, endMs)
+                        put(android.provider.CalendarContract.Events.EVENT_TIMEZONE, java.util.TimeZone.getDefault().id)
+                        if (locLabel.isNotBlank()) {
+                            put(android.provider.CalendarContract.Events.EVENT_LOCATION, locLabel)
+                        }
+                    }
+                    val uri = appContext.contentResolver.insert(android.provider.CalendarContract.Events.CONTENT_URI, values)
+                    val eventId = uri?.lastPathSegment?.toLongOrNull()
+                    if (eventId != null) {
+                        val rem = android.content.ContentValues().apply {
+                            put(android.provider.CalendarContract.Reminders.EVENT_ID, eventId)
+                            put(android.provider.CalendarContract.Reminders.MINUTES, 15)
+                            put(
+                                android.provider.CalendarContract.Reminders.METHOD,
+                                android.provider.CalendarContract.Reminders.METHOD_ALERT,
+                            )
+                        }
+                        runCatching {
+                            appContext.contentResolver.insert(android.provider.CalendarContract.Reminders.CONTENT_URI, rem)
+                        }
+                        true
+                    } else {
+                        false
+                    }
+                }.getOrDefault(false)
+                if (inserted) {
+                    _uiState.update { it.copy(statusText = "Added \"${quest.title}\" to Calendar (${quest.dueLabel}).") }
+                    return true
+                }
+            }
+        }
+
+        // Fall back to pre-filled Android Calendar event editor if WRITE_CALENDAR isn't granted
+        val opened = runCatching {
+            val insertIntent = Intent(Intent.ACTION_INSERT).apply {
+                data = android.provider.CalendarContract.Events.CONTENT_URI
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                putExtra(android.provider.CalendarContract.Events.TITLE, quest.title)
+                if (quest.notes.isNotBlank()) {
+                    putExtra(android.provider.CalendarContract.Events.DESCRIPTION, quest.notes)
+                }
+                putExtra(android.provider.CalendarContract.EXTRA_EVENT_BEGIN_TIME, startMs)
+                putExtra(android.provider.CalendarContract.EXTRA_EVENT_END_TIME, endMs)
+                if (locLabel.isNotBlank()) {
+                    putExtra(android.provider.CalendarContract.Events.EVENT_LOCATION, locLabel)
+                }
+            }
+            appContext.startActivity(insertIntent)
+        }.isSuccess
+        _uiState.update {
+            it.copy(
+                statusText = if (opened) {
+                    "Opened Calendar for \"${quest.title}\"."
+                } else {
+                    "Grant Calendar Write permission or install a Calendar app."
+                },
+            )
+        }
+        return false
+    }
+
     fun setActiveQuestFromWatch(idx: Int) {
         scope.launch(Dispatchers.IO) {
             if (_uiState.value.quests.isEmpty()) {

@@ -2,19 +2,19 @@
     "schemaVersion":  1,
     "repo":  "gcfrxbots/clairvoyance",
     "branch":  "dev",
-    "updatedAtUtc":  "2026-12-28T04:22:07Z",
+    "updatedAtUtc":  "2026-12-28T18:52:27Z",
     "companionApps":  [
                           {
                               "id":  "clairvoyance_android",
                               "name":  "Clairvoyance",
                               "packageName":  "com.rxdev.clairvoyance",
-                              "versionCode":  36,
-                              "versionName":  "2.10.0",
+                              "versionCode":  37,
+                              "versionName":  "2.11.0",
                               "file":  "clairvoyance.apk",
                               "downloadUrl":  "https://raw.githubusercontent.com/gcfrxbots/clairvoyance/dev/Releases/clairvoyance.apk",
-                              "sha256":  "dfa1922a9d95e40b2eba678a3253d09b969c9583d685f69a184243a92056251d",
-                              "sizeBytes":  13433498,
-                              "notes":  "Add signature-protected context provider \u0026 ACTION_SUGGEST_QUEST receiver for Obelisk voice quest prompts"
+                              "sha256":  "d29071e4ad2149c6d7fd7bf5b949d3e5650fb7c9b6c92506c70054f6f61d5d2e",
+                              "sizeBytes":  13433526,
+                              "notes":  "Clairvoyance v2.11.0: prompt for Google Maps when setting non-Home quest active, Write to Calendar on quests, RPG-style Obelisk quest notes"
                           }
                       ],
     "watchapps":  [
