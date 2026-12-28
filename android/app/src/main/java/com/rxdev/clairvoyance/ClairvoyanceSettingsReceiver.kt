@@ -14,8 +14,46 @@ import kotlinx.coroutines.launch
 class ClairvoyanceSettingsReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent) {
-        if (intent.action != ACTION_APPLY_SETTINGS) return
         val app = context.applicationContext as? ClairvoyanceApp
+        if (intent.action == ACTION_SUGGEST_QUEST) {
+            if (app == null) return
+            val title = intent.getStringExtra("title")?.trim().orEmpty()
+            if (title.isEmpty()) return
+            val reason = intent.getStringExtra("reason")?.trim().orEmpty()
+            val dueLabel = intent.getStringExtra("due_label")?.trim().orEmpty()
+            val dueEpochMs = intent.getLongExtra("due_epoch_ms", 0L).takeIf { it > 0L }
+            val importance = intent.getIntExtra("importance", 2).coerceIn(1, 5)
+            val kind = intent.getStringExtra("kind")?.trim().orEmpty().ifBlank { "HOME" }
+            val locationLabel = intent.getStringExtra("location_label")?.trim().orEmpty()
+            val locationCategory = intent.getStringExtra("location_category")?.trim().orEmpty()
+            val needsLocationPrompt = intent.getBooleanExtra("needs_location_prompt", false)
+            val locationPromptQuestion = intent.getStringExtra("location_prompt_question")?.trim().orEmpty()
+            val queries = intent.getStringArrayListExtra("queries")?.toList().orEmpty()
+
+            val pending = goAsync()
+            app.scope.launch(Dispatchers.IO) {
+                try {
+                    app.repository.enqueueExternalObeliskQuest(
+                        title = title,
+                        reason = reason,
+                        dueLabel = dueLabel,
+                        dueEpochMs = dueEpochMs,
+                        importance = importance,
+                        kindStr = kind,
+                        locationLabel = locationLabel,
+                        locationCategory = locationCategory,
+                        needsLocationPrompt = needsLocationPrompt,
+                        locationPromptQuestion = locationPromptQuestion,
+                        queries = queries,
+                    )
+                } finally {
+                    pending.finish()
+                }
+            }
+            return
+        }
+
+        if (intent.action != ACTION_APPLY_SETTINGS) return
         val store = app?.store ?: ClairvoyanceStore(context.applicationContext)
 
         for (key in TOKEN_KEYS) {
@@ -93,6 +131,7 @@ class ClairvoyanceSettingsReceiver : BroadcastReceiver() {
 
     companion object {
         const val ACTION_APPLY_SETTINGS = "com.rxdev.clairvoyance.ACTION_APPLY_SETTINGS"
+        const val ACTION_SUGGEST_QUEST = "com.rxdev.clairvoyance.ACTION_SUGGEST_QUEST"
         private val TOKEN_KEYS = listOf(
             ClairvoyanceStore.TOKEN_GEMINI,
             ClairvoyanceStore.TOKEN_TODOIST,

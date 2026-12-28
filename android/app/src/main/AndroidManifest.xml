@@ -77,8 +77,15 @@
             android:permission="com.rxdev.clairvoyance.permission.SYNC_SETTINGS">
             <intent-filter>
                 <action android:name="com.rxdev.clairvoyance.ACTION_APPLY_SETTINGS" />
+                <action android:name="com.rxdev.clairvoyance.ACTION_SUGGEST_QUEST" />
             </intent-filter>
         </receiver>
+
+        <provider
+            android:name=".ClairvoyanceContextProvider"
+            android:authorities="com.rxdev.clairvoyance.context"
+            android:exported="true"
+            android:permission="com.rxdev.clairvoyance.permission.SYNC_SETTINGS" />
 
         <receiver
             android:name=".ClairvoyanceBootReceiver"

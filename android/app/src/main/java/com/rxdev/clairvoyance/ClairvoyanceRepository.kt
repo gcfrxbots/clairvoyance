@@ -3103,6 +3103,124 @@ class ClairvoyanceRepository(
         anyOk
     }
 
+    suspend fun getCachedGmailSnippetsForObelisk(): List<String> {
+        val st = store.load()
+        return getCachedGmailSnippets(st, forceRefresh = false).first
+    }
+
+    suspend fun enqueueExternalObeliskQuest(
+        title: String,
+        reason: String,
+        dueLabel: String,
+        dueEpochMs: Long?,
+        importance: Int,
+        kindStr: String,
+        locationLabel: String,
+        locationCategory: String,
+        needsLocationPrompt: Boolean,
+        locationPromptQuestion: String,
+        queries: List<String>,
+    ): Boolean {
+        val cleanTitle = title.trim()
+        if (cleanTitle.isEmpty()) return false
+        val st = store.load()
+        val now = System.currentTimeMillis()
+        val key = cleanTitle.lowercase(Locale.US)
+        val normKey = GeminiLocationClient.normalizeQuestTitleKey(cleanTitle)
+
+        val openQuests = _uiState.value.quests.filter { !it.completed && !it.deleted }
+        val dupOpen = openQuests.any { q ->
+            (normKey.isNotEmpty() && GeminiLocationClient.normalizeQuestTitleKey(q.title) == normKey) ||
+                GeminiLocationClient.isSimilarToDismissed(cleanTitle, reason, q.title, q.notes)
+        }
+        val dupDismissed = st.dismissedOracleHistory.any { entry ->
+            GeminiLocationClient.isSimilarToDismissed(cleanTitle, reason, entry.title, entry.reason)
+        }
+        val dupPending = st.pendingOracleSuggestions.any { entry ->
+            GeminiLocationClient.isSimilarToDismissed(cleanTitle, reason, entry.title, entry.reason)
+        }
+        if (dupOpen || dupDismissed || dupPending) {
+            return false
+        }
+
+        val catKey = locationCategory.trim().lowercase(Locale.US)
+        val savedPlace = if (catKey.isNotBlank()) st.preferredCategoryPlaces[catKey] else null
+        val nearLat = _uiState.value.userLat ?: st.homeLocation?.lat
+        val nearLon = _uiState.value.userLon ?: st.homeLocation?.lon
+        val resolvedPlace = when {
+            savedPlace != null -> savedPlace
+            needsLocationPrompt -> null
+            kindStr.equals("HOME", ignoreCase = true) -> st.homeLocation
+            else -> queries.firstOrNull()?.let { q ->
+                withTimeoutOrNull(4_000L) { resolvePlace(q, nearLat, nearLon) }
+                    ?.copy(label = locationLabel.ifBlank { q })
+            }
+        }
+
+        val finalDueMs = dueEpochMs ?: (now + 86_400_000L)
+        val finalDueLabel = dueLabel.ifBlank { TodoIntegrationsClient.formatDueLabel(finalDueMs, now).first }
+        val suggestion = CvOracleSuggestion(
+            key = key,
+            title = cleanTitle,
+            reason = reason.ifBlank { "Suggested via Obelisk voice" },
+            dueLabel = finalDueLabel,
+            dueEpochMs = finalDueMs,
+            importance = importance.coerceIn(1, 5),
+            location = resolvedPlace,
+            locationCategory = catKey,
+            needsLocationPrompt = needsLocationPrompt && savedPlace == null,
+            locationPromptQuestion = locationPromptQuestion,
+        )
+
+        val updatedList = (listOf(suggestion) + st.pendingOracleSuggestions.filterNot { it.key == key }).take(12)
+        val nextSettings = store.update { cur -> cur.copy(pendingOracleSuggestions = updatedList) }
+        _uiState.update {
+            it.copy(
+                settings = nextSettings,
+                oracleSuggestions = updatedList,
+                oracleStatusText = "Obelisk added suggestion: $cleanTitle",
+            )
+        }
+
+        // Notify user on Android tapping straight into Clairvoyance's Obelisk window
+        val nm = appContext.getSystemService(android.app.NotificationManager::class.java)
+        if (nm != null) {
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+                nm.createNotificationChannel(
+                    android.app.NotificationChannel(
+                        "clairvoyance_obelisk",
+                        "Obelisk Discoveries",
+                        android.app.NotificationManager.IMPORTANCE_DEFAULT,
+                    ),
+                )
+            }
+            val openIntent = Intent(appContext, ClairvoyanceMainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
+                putExtra(AutoObeliskWorker.EXTRA_OPEN_OBELISK_SUGGESTIONS, true)
+            }
+            val pi = PendingIntent.getActivity(
+                appContext,
+                4202,
+                openIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+            val summary = "${suggestion.title} — ${suggestion.dueLabel}"
+            val bigText = if (suggestion.reason.isNotBlank()) "$summary\n${suggestion.reason}" else summary
+            val notif = androidx.core.app.NotificationCompat.Builder(appContext, "clairvoyance_obelisk")
+                .setSmallIcon(android.R.drawable.ic_menu_compass)
+                .setContentTitle("The Obelisk found a new quest for you")
+                .setContentText(summary)
+                .setStyle(androidx.core.app.NotificationCompat.BigTextStyle().bigText(bigText))
+                .setContentIntent(pi)
+                .setAutoCancel(true)
+                .build()
+            runCatching { nm.notify(4202, notif) }
+        }
+
+        runCatching { pushOracleSuggestionsToWatch(updatedList) }
+        return true
+    }
+
     companion object {
         const val MIN_COMPASS_POIS = 8
         const val MIN_RANGE_METERS = 150
