@@ -1,8 +1,8 @@
 {
     "schemaVersion":  1,
     "repo":  "gcfrxbots/clairvoyance",
-    "branch":  "dev",
-    "updatedAtUtc":  "2026-12-28T18:52:27Z",
+    "branch":  "main",
+    "updatedAtUtc":  "2026-12-29T14:58:10Z",
     "companionApps":  [
                           {
                               "id":  "clairvoyance_android",
@@ -11,10 +11,10 @@
                               "versionCode":  37,
                               "versionName":  "2.11.0",
                               "file":  "clairvoyance.apk",
-                              "downloadUrl":  "https://raw.githubusercontent.com/gcfrxbots/clairvoyance/dev/Releases/clairvoyance.apk",
+                              "downloadUrl":  "https://raw.githubusercontent.com/gcfrxbots/clairvoyance/main/Releases/clairvoyance.apk",
                               "sha256":  "d29071e4ad2149c6d7fd7bf5b949d3e5650fb7c9b6c92506c70054f6f61d5d2e",
                               "sizeBytes":  13433526,
-                              "notes":  "Clairvoyance v2.11.0: prompt for Google Maps when setting non-Home quest active, Write to Calendar on quests, RPG-style Obelisk quest notes"
+                              "notes":  "Clairvoyance Android release"
                           }
                       ],
     "watchapps":  [
@@ -32,9 +32,9 @@
                                             "gabbro"
                                         ],
                           "file":  "clairvoyance.pbw",
-                          "downloadUrl":  "https://raw.githubusercontent.com/gcfrxbots/clairvoyance/dev/Releases/clairvoyance.pbw",
-                          "sha256":  "cc93ad14f5a57b553a2413e2673c6ee98496d4702d5ce9c165d0b4f483a3ddbd",
-                          "sizeBytes":  332230,
+                          "downloadUrl":  "https://raw.githubusercontent.com/gcfrxbots/clairvoyance/main/Releases/clairvoyance.pbw",
+                          "sha256":  "84b8b080a23b1f6fb1740924624561c9b66ab422bf78276feb2867b23d096c63",
+                          "sizeBytes":  332231,
                           "notes":  "Clairvoyance watchapp release"
                       }
                   ]
