@@ -2,18 +2,18 @@
     "schemaVersion":  1,
     "repo":  "gcfrxbots/clairvoyance",
     "branch":  "main",
-    "updatedAtUtc":  "2026-12-29T14:58:10Z",
+    "updatedAtUtc":  "2027-01-02T04:17:33Z",
     "companionApps":  [
                           {
                               "id":  "clairvoyance_android",
                               "name":  "Clairvoyance",
                               "packageName":  "com.rxdev.clairvoyance",
-                              "versionCode":  37,
-                              "versionName":  "2.11.0",
+                              "versionCode":  38,
+                              "versionName":  "2.12.0",
                               "file":  "clairvoyance.apk",
                               "downloadUrl":  "https://raw.githubusercontent.com/gcfrxbots/clairvoyance/main/Releases/clairvoyance.apk",
-                              "sha256":  "d29071e4ad2149c6d7fd7bf5b949d3e5650fb7c9b6c92506c70054f6f61d5d2e",
-                              "sizeBytes":  13433526,
+                              "sha256":  "2d76d9a50c41f6d94bcf4c888459d5d54dc90f422f571a46c1847ab5485d0d5e",
+                              "sizeBytes":  13433530,
                               "notes":  "Clairvoyance Android release"
                           }
                       ],
