@@ -13,12 +13,15 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.view.WindowCompat
 
 class ClairvoyanceMainActivity : ComponentActivity() {
     private val app by lazy { application as ClairvoyanceApp }
     private var openObeliskEvent by mutableIntStateOf(0)
+    private var openQuestId by mutableStateOf<String?>(null)
+    private var openQuestEvent by mutableIntStateOf(0)
 
     private val permLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions(),
@@ -51,6 +54,10 @@ class ClairvoyanceMainActivity : ComponentActivity() {
         if (intent?.getBooleanExtra(AutoObeliskWorker.EXTRA_OPEN_OBELISK_SUGGESTIONS, false) == true) {
             openObeliskEvent = 1
         }
+        intent?.getStringExtra(EXTRA_OPEN_QUEST_ID)?.takeIf { it.isNotBlank() }?.let { qid ->
+            openQuestId = qid
+            openQuestEvent = 1
+        }
 
         setContent {
             ClairvoyanceTheme {
@@ -59,6 +66,9 @@ class ClairvoyanceMainActivity : ComponentActivity() {
                     state = state,
                     arrivalPromptQuestId = arrivalQuestId,
                     openObeliskEvent = openObeliskEvent,
+                    openQuestId = openQuestId,
+                    openQuestEvent = openQuestEvent,
+                    onConsumeOpenQuest = { openQuestId = null },
                     repo = app.repository,
                     onRequestPermission = { p -> permLauncher.launch(arrayOf(p)) },
                     onStartGoogleSignIn = { includeTasks, includeGmail ->
@@ -81,6 +91,10 @@ class ClairvoyanceMainActivity : ComponentActivity() {
         if (intent.getBooleanExtra(AutoObeliskWorker.EXTRA_OPEN_OBELISK_SUGGESTIONS, false)) {
             openObeliskEvent++
         }
+        intent.getStringExtra(EXTRA_OPEN_QUEST_ID)?.takeIf { it.isNotBlank() }?.let { qid ->
+            openQuestId = qid
+            openQuestEvent++
+        }
     }
 
     override fun onStart() {
@@ -94,5 +108,9 @@ class ClairvoyanceMainActivity : ComponentActivity() {
     override fun onStop() {
         app.repository.setForegroundActive(false)
         super.onStop()
+    }
+
+    companion object {
+        const val EXTRA_OPEN_QUEST_ID = "open_quest_id"
     }
 }

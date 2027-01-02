@@ -152,6 +152,9 @@ fun ClairvoyanceMainScreen(
     state: CvUiState,
     arrivalPromptQuestId: String?,
     openObeliskEvent: Int = 0,
+    openQuestId: String? = null,
+    openQuestEvent: Int = 0,
+    onConsumeOpenQuest: () -> Unit = {},
     repo: ClairvoyanceRepository,
     onRequestPermission: (String) -> Unit,
     onStartGoogleSignIn: (includeTasks: Boolean?, includeGmail: Boolean?) -> Unit = { _, _ -> },
@@ -182,6 +185,17 @@ fun ClairvoyanceMainScreen(
     var editingQuest by remember { mutableStateOf<CvQuest?>(null) }
     var inspectedQuest by remember { mutableStateOf<CvQuest?>(null) }
     var activeQuestDetail by remember { mutableStateOf<CvQuest?>(null) }
+    LaunchedEffect(openQuestId, openQuestEvent, state.quests) {
+        val targetId = openQuestId?.takeIf { it.isNotBlank() } ?: return@LaunchedEffect
+        val q = state.quests.firstOrNull { it.id == targetId } ?: return@LaunchedEffect
+        showSettingsDialog = false
+        if (q.id == state.settings.activeQuestId) {
+            activeQuestDetail = q
+        } else {
+            inspectedQuest = q
+        }
+        onConsumeOpenQuest()
+    }
     var activatingQuest by remember { mutableStateOf<CvQuest?>(null) }
     var pendingActiveMapsQuest by remember { mutableStateOf<CvQuest?>(null) }
     var compassAppearTick by remember { mutableIntStateOf(0) }
