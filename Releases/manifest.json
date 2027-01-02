@@ -2,19 +2,19 @@
     "schemaVersion":  1,
     "repo":  "gcfrxbots/clairvoyance",
     "branch":  "dev",
-    "updatedAtUtc":  "2027-01-02T04:17:16Z",
+    "updatedAtUtc":  "2027-01-02T05:09:25Z",
     "companionApps":  [
                           {
                               "id":  "clairvoyance_android",
                               "name":  "Clairvoyance",
                               "packageName":  "com.rxdev.clairvoyance",
-                              "versionCode":  38,
-                              "versionName":  "2.12.0",
+                              "versionCode":  39,
+                              "versionName":  "2.12.1",
                               "file":  "clairvoyance.apk",
                               "downloadUrl":  "https://raw.githubusercontent.com/gcfrxbots/clairvoyance/dev/Releases/clairvoyance.apk",
-                              "sha256":  "2d76d9a50c41f6d94bcf4c888459d5d54dc90f422f571a46c1847ab5485d0d5e",
-                              "sizeBytes":  13433530,
-                              "notes":  "Clairvoyance Android release"
+                              "sha256":  "e35c1742aeaf19a7be410ec7056faa43395d2f6eadd993139a4ca2bf2ad38ad6",
+                              "sizeBytes":  13433526,
+                              "notes":  "Expose up to 10 quests in quest snapshot for RxDev Automate App Blocker"
                           }
                       ],
     "watchapps":  [

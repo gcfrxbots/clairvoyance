@@ -104,7 +104,7 @@ class ClairvoyanceContextProvider : ContentProvider() {
             .filter { !it.completed && !it.deleted }
             .sortedWith(compareBy<CvQuest> { it.dueEpochMs }.thenByDescending { it.importance })
         val activeQuest = st.activeQuestId?.let { id -> open.firstOrNull { it.id == id } }
-        val topQuests = open.filter { it.id != activeQuest?.id }.take(5)
+        val topQuests = open.filter { it.id != activeQuest?.id }.take(10)
 
         val snapshot = QuestSnapshotDto(
             activeQuest = activeQuest?.toDto(isActive = true),
